@@ -1,7 +1,7 @@
-; Installer for a release archive. build/package.ps1 passes VERSION, ARCHIVE
-; (the .7z), SEVENZIP (7-Zip's folder) and OUTFILE.
+; Installer for a release archive. build/package.ps1 passes VERSION, SFX (the
+; archive as a 7-Zip self-extractor) and OUTFILE.
 ;
-; The archive is stored as is and unpacked with 7-Zip on install: makensis
+; The self-extractor is stored as is and run on install: makensis
 ; compresses on one thread, which takes too long for 4 GB, and can't hold
 ; solid data over 2 GB.
 ;
@@ -41,15 +41,13 @@ Section
     ; Nothing of an older ichiran build may remain.
     RMDir /r "$INSTDIR\data"
     InitPluginsDir
-    File "/oname=$PLUGINSDIR\7z.exe" "${SEVENZIP}\7z.exe"
-    File "/oname=$PLUGINSDIR\7z.dll" "${SEVENZIP}\7z.dll"
     SetCompress off
-    File "/oname=$PLUGINSDIR\package.7z" "${ARCHIVE}"
+    File "/oname=$PLUGINSDIR\package.exe" "${SFX}"
     SetCompress auto
     DetailPrint "Extracting..."
-    nsExec::ExecToLog '"$PLUGINSDIR\7z.exe" x -y -bd -bso0 "-o$INSTDIR" "$PLUGINSDIR\package.7z"'
+    nsExec::Exec '"$PLUGINSDIR\package.exe" -y "-o$INSTDIR"'
     Pop $0
-    Delete "$PLUGINSDIR\package.7z"
+    Delete "$PLUGINSDIR\package.exe"
     ${If} $0 != 0
         Abort "Extracting failed ($0)"
     ${EndIf}

@@ -47,7 +47,21 @@ try {
 Push-Location $stage
 & $7z a -t7z $archive * | Out-Null
 Pop-Location
-& $makensis /V2 "/DVERSION=$version" "/DARCHIVE=$archive" "/DSEVENZIP=$(Split-Path $7z)" "/DOUTFILE=$installer" build\niinii.nsi
+
+# The installer carries the archive as a console self-extractor, which is
+# 7-Zip's SFX module with the archive appended.
+$sfx = Join-Path $out "$name-sfx.exe"
+$stream = [IO.File]::Create($sfx)
+try {
+    foreach ($part in (Join-Path (Split-Path $7z) '7zCon.sfx'), $archive) {
+        $in = [IO.File]::OpenRead($part)
+        try { $in.CopyTo($stream) } finally { $in.Close() }
+    }
+} finally {
+    $stream.Close()
+}
+& $makensis /V2 "/DVERSION=$version" "/DSFX=$sfx" "/DOUTFILE=$installer" build\niinii.nsi
+Remove-Item $sfx
 
 # The same figures 7-Zip reports when testing an archive: CRC is the sum of
 # the files' CRCs.
