@@ -28,7 +28,7 @@ pub fn show(panel: &mut Panel, ui: &Ui, adapter: &str) {
                     wrap_bullet(ui, "With Options > Watch clipboard on, copied text (e.g. from a text hooker) is glossed. Options > Show input lets you type text instead.");
                     wrap_bullet(ui, "Hover a word for its dictionary entry; click it to keep the entry open in its own window.");
                     wrap_bullet(ui, "Translate sends the line to the translator configured under Options > Translator. Auto-translate translates every new line.");
-                    wrap_bullet(ui, "The last lines are kept; step through them with the arrows in the menu bar, or open Options > Transcript to see them with their translations.");
+                    wrap_bullet(ui, "The last lines are kept; step through them with the arrows in the menu bar, or click the line count between them to pick one from a list with their translations.");
                 }
 
                 if ui.collapsing_header("Keyboard shortcuts", TreeNodeFlags::DEFAULT_OPEN) {

@@ -1,6 +1,4 @@
 # niinii
-`This project is a work-in-progress.`
-
 [![image](https://i.imgur.com/9sDcn8v.png)](https://www.youtube.com/watch?v=Ap2jXEkhURM)
 
 [Demonstration](https://www.youtube.com/watch?v=Ap2jXEkhURM)
@@ -25,12 +23,15 @@ Segmentation is implemented using
 [tshatrov](https://github.com/tshatrov). Ichiran is pretty amazing at text 
 segmentation compared to other tools I've tried.
 
-As of late, niinii incorporates translation features via LLM offerings from
-OpenAI. Since I started working on this project, the state of LLM-based
+niinii also translates lines with an LLM, through the OpenAI API or any
+endpoint compatible with its Chat Completions API (e.g. a local llama.cpp
+server). Since I started working on this project, the state of LLM-based
 translation has drastically improved both in quality and latency. I won't
 comment on the state of the art here since it changes on a monthly cadence.
-Again, I would write a more detailed user manual but you'll figure it out.
-Bring your own API key.
+Pick the visual novel you're reading from VNDB, and niinii teaches Ichiran its
+character names and tells the translator who they are. Again, I would write a
+more detailed user manual but you'll figure it out (Help > About niinii has a
+few pointers). Bring your own API key.
 
 ## Why not use...
 This is a tool created to service a personal need, and may not be useful to you.
@@ -79,18 +80,15 @@ For Japanese language support, the following additional components are required:
 - ichiran-cli ([Ichiran](https://github.com/tshatrov/ichiran))
 - PostgreSQL installation with Ichiran database
 
-You must provide the location of these additional components in the Settings
-pane of the application.
+Their locations are set in Options > Settings. The defaults point to `data/`,
+where the prepackaged builds put them.
 
 Given that the process of building these components for use with niinii is quite
 involved, prebuilt versions are included with the prepackaged builds.
+[docs/ichiran.md](docs/ichiran.md) describes how to build and pack them
+yourself.
 
-## Known Issues
-### High CPU usage when out of focus
-Seems like a problem with winit. niinii is almost always used in the foreground
-anyways because of always on top, so I'm not going to bother fixing this.
-
-### Something else
+## Reporting issues
 Run the application with tracing enabled, then create a GitHub issue with the log attached.
 ```pwsh
 # powershell

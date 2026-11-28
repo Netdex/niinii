@@ -4,7 +4,9 @@
 use std::{collections::BTreeMap, convert::Infallible, ffi::CString, num::NonZeroU64};
 
 use dear_imgui_reflect::{ImGuiReflect, ImGuiReflectExt, ReflectSession};
-use dear_imgui_rs::{sys, Context, FramePrepareOptions, Key, KeyChord, Ui};
+use dear_imgui_rs::{
+    sys, Condition, Context, FramePrepareOptions, Key, KeyChord, MouseButton, Ui, WindowFlags,
+};
 use dear_imgui_test_engine::{
     RunOutcome, RunSpeed, RunnerControl, ScriptCount, ScriptTest, TestEngine, TestEngineResult,
     TestRunner,
@@ -17,6 +19,7 @@ use niinii::{
         panel::{Panel, Sizing, TextSize},
         settings as settings_view,
         shortcuts::Action,
+        transcript,
     },
 };
 
@@ -43,6 +46,11 @@ struct Harness {
     reflect: ReflectSession,
     field: String,
     pressed: Vec<Action>,
+    lines: Vec<(String, Option<String>)>,
+    /// Every line the list asked to show, in order.
+    shown: Vec<usize>,
+    /// Furthest the line list's table has scrolled.
+    lines_scroll: f32,
 }
 
 impl Harness {
@@ -54,6 +62,11 @@ impl Harness {
             reflect: settings_view::reflect_session(),
             field: String::new(),
             pressed: Vec::new(),
+            lines: (1..=100)
+                .map(|n| (format!("line {n}"), Some(format!("translation {n}"))))
+                .collect(),
+            shown: Vec::new(),
+            lines_scroll: 0.0,
         }
     }
 
@@ -73,6 +86,21 @@ impl Harness {
             &self.reflect,
             &mut self.settings,
         );
+        ui.window("Lines")
+            .position([0.0, 0.0], Condition::Always)
+            .size([400.0, 100.0], Condition::Always)
+            .flags(WindowFlags::MENU_BAR)
+            .build(|| {
+                if let Some(_bar) = ui.begin_menu_bar() {
+                    let lines = &self.lines;
+                    let line = |idx: usize| (lines[idx].0.as_str(), lines[idx].1.clone());
+                    let current = self.shown.last().copied().unwrap_or(0);
+                    if let Some(idx) = transcript::menu(ui, current, lines.len(), line) {
+                        self.shown.push(idx);
+                    }
+                }
+            });
+        self.lines_scroll = self.lines_scroll.max(table_scroll("transcript"));
     }
 }
 
@@ -131,6 +159,25 @@ fn content_widths(title: &str) -> Option<[f32; 2]> {
     Some([window.ContentSize.x, inside])
 }
 
+/// Scroll of the child window that holds the table named `table`.
+fn table_scroll(table: &str) -> f32 {
+    // SAFETY: a read of window state on the UI thread during a frame.
+    unsafe {
+        let ctx = &*sys::igGetCurrentContext();
+        let windows = std::slice::from_raw_parts(ctx.Windows.Data, ctx.Windows.Size as usize);
+        windows
+            .iter()
+            .map(|&w| &*w)
+            .filter(|w| {
+                std::ffi::CStr::from_ptr(w.Name)
+                    .to_string_lossy()
+                    .contains(&format!("/{table}_"))
+            })
+            .map(|w| w.Scroll.y)
+            .fold(0.0, f32::max)
+    }
+}
+
 fn key(key: Key) -> KeyChord {
     KeyChord::new(key)
 }
@@ -170,6 +217,22 @@ fn register(engine: &mut TestEngine) -> TestEngineResult<()> {
         t.item_set_checked("**/##Ratio##enabled", true)?;
         t.item_set_checked("**/##Flag", true)?;
         t.item_set_checked("**/##Gated", true)
+    })?;
+    engine.add_script_test("transcript", "line list scrolls and picks", |t| {
+        t.set_ref("Lines")?;
+        t.item_click("**/###lines")?;
+        // Inside the dropdown, which opens below the menu bar.
+        t.mouse_move_to_pos(120.0, 160.0)?;
+        t.mouse_wheel(0.0, -20.0)?;
+        t.yield_frames(ScriptCount::new(5)?)?;
+        t.mouse_click(MouseButton::Left)
+    })?;
+    engine.add_script_test("transcript", "wheel over the count steps lines", |t| {
+        t.set_ref("Lines")?;
+        t.mouse_move("**/###lines")?;
+        t.mouse_wheel(0.0, 1.0)?;
+        t.yield_frames(once()?)?;
+        t.mouse_wheel(0.0, -1.0)
     })?;
     Ok(())
 }
@@ -223,6 +286,12 @@ fn ui() {
     assert_eq!(harness.sample.ratio, Some(0.5));
     assert!(harness.sample.flag);
     assert!(harness.sample.gated);
+    assert!(harness.lines_scroll > 0.0, "line list did not scroll");
+    // A line picked past the first screenful, then one back and one forward.
+    let picked = harness.shown.first().copied();
+    assert!(picked.is_some_and(|idx| idx > 20), "picked {picked:?}");
+    let picked = picked.unwrap();
+    assert_eq!(harness.shown, vec![picked, picked - 1, picked]);
     // At its minimum width, no window's content runs past its right edge.
     // In a context of its own, as these windows share titles with the scenarios'.
     drop(engine);

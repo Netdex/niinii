@@ -1,6 +1,6 @@
-// Before settings this, figure out how to stop spawned processes from making
-// their own consoles
-// #![windows_subsystem = "windows"]
+// Release builds open no console; debug builds keep it for the log. Output
+// redirected by the launching shell still reaches the log either way.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use niinii::{app::App, gui, settings::Settings};
 use tracing_subscriber::fmt::format::FmtSpan;
@@ -18,7 +18,7 @@ fn main() -> Result<(), gui::Error> {
 
     let with_ansi = std::env::var("RUST_LOG_STYLE")
         .map(|val| val != "never")
-        .unwrap_or(true);
+        .unwrap_or_else(|_| std::io::IsTerminal::is_terminal(&std::io::stdout()));
     let subscriber = tracing_subscriber::fmt::fmt()
         .with_ansi(with_ansi)
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

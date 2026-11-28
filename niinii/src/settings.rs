@@ -18,15 +18,6 @@ pub enum RubyTextType {
     Romaji,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, IntoStaticStr, EnumIter, ImGuiReflect,
-)]
-pub enum TranslatorType {
-    Chat,
-    Responses,
-    Realtime,
-}
-
 /// A path to a file. Edited as text, or picked with the system file dialog.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(transparent)]
@@ -148,24 +139,21 @@ impl Default for InterfaceSettings {
 #[serde(default)]
 #[imgui(grid, open)]
 pub struct TranslationSettings {
-    #[imgui(name = "Translator*")]
-    pub translator_type: TranslatorType,
     #[imgui(name = "Auto-translate")]
     pub auto_translate: bool,
     #[imgui(name = "OpenAI API key*")]
     pub openai_api_key: Secret,
-    /// OpenAI(-compatible) API base URL, shared by all translator backends.
+    /// OpenAI(-compatible) API base URL.
     #[imgui(name = "OpenAI API endpoint*")]
     pub openai_api_endpoint: String,
-    /// Model id, shared by all translator backends. Chosen in the
-    /// Translator window from the models the endpoint lists.
+    /// Model id, chosen in the Translator window from the models the endpoint
+    /// lists.
     #[imgui(skip)]
     pub openai_model: openai::ModelId,
 }
 impl Default for TranslationSettings {
     fn default() -> Self {
         Self {
-            translator_type: TranslatorType::Chat,
             auto_translate: false,
             openai_api_key: Secret::default(),
             openai_api_endpoint: "https://api.openai.com".into(),
@@ -283,183 +271,6 @@ impl Default for ChatSettings {
     }
 }
 
-/// Settings for the Responses API backend. Mirrors `ChatSettings` but drops the
-/// context-buffer knobs (state lives server-side via `previous_response_id`).
-/// Latency-oriented defaults (per the
-/// OpenAI latency-optimization + GPT-5.5 guides): streaming on, priority
-/// service tier, capped output tokens, low reasoning effort (the recommended
-/// efficient setting for most production workflows), and low verbosity (fewer
-/// output tokens). All are adjustable in the tuning UI.
-#[derive(Clone, Deserialize, Serialize, ImGuiReflect)]
-#[serde(default)]
-#[imgui(grid, columns = 2, open)]
-pub struct ResponsesSettings {
-    #[imgui(skip)]
-    pub system_prompt: String,
-    #[imgui(
-        name = "Temperature",
-        slider,
-        min = 0.0,
-        max = 2.0,
-        format = "%.2f",
-        enable_with = 1.0
-    )]
-    pub temperature: Option<f32>,
-    #[imgui(
-        name = "Top P",
-        slider,
-        min = 0.0,
-        max = 1.0,
-        format = "%.2f",
-        enable_with = 1.0
-    )]
-    pub top_p: Option<f32>,
-    #[imgui(name = "Max output tokens")]
-    pub max_tokens: Option<u32>,
-    #[imgui(
-        name = "Reasoning effort",
-        help = "Low is efficient for most tasks; None for lowest latency (classification-style)"
-    )]
-    pub reasoning_effort: Option<openai::ReasoningEffort>,
-    #[imgui(name = "Verbosity")]
-    pub verbosity: Option<openai::Verbosity>,
-    /// Priority gives the lowest-latency serving tier.
-    #[imgui(
-        name = "Service tier",
-        help = "Priority gives the lowest-latency serving tier"
-    )]
-    pub service_tier: Option<openai::ServiceTier>,
-    #[imgui(name = "Stream", help = "Stream output for lower time-to-first-token")]
-    pub stream: bool,
-    /// Maintain server-side conversation state across turns via
-    /// `previous_response_id` (`store: true`). When off, each line is
-    /// translated independently (no `previous_response_id`, `store: false`), so
-    /// the conversation never inflates -- lowest/flattest latency and cost, at
-    /// the expense of cross-line memory (the VNDB addendum still supplies
-    /// character/speaker context).
-    #[imgui(
-        name = "Chain conversation",
-        help = "Keep server-side context across turns (previous_response_id). \
-         Off = translate each line independently; lowest latency/cost, no \
-         cross-line memory."
-    )]
-    pub chain: bool,
-    #[imgui(name = "Connection timeout (ms)*", slider, min = 100, max = 10000)]
-    pub connection_timeout: u64,
-    #[imgui(name = "Timeout (ms)*", slider, min = 100, max = 10000)]
-    pub timeout: u64,
-}
-impl Default for ResponsesSettings {
-    fn default() -> Self {
-        Self {
-            system_prompt: "You will translate the following visual novel script into English."
-                .into(),
-            temperature: None,
-            top_p: None,
-            max_tokens: Some(128),
-            reasoning_effort: Some(openai::ReasoningEffort::Low),
-            verbosity: Some(openai::Verbosity::Low),
-            service_tier: Some(openai::ServiceTier::Priority),
-            stream: true,
-            chain: true,
-            connection_timeout: 3000,
-            timeout: 10000,
-        }
-    }
-}
-
-/// Conversation-truncation strategy for the Realtime session, mirroring the GA
-/// `RealtimeTruncation` schema. `Auto` drops the oldest messages once the input
-/// token limit is hit; `Disabled` never truncates (the server errors instead);
-/// `RetentionRatio` truncates early, keeping messages up to
-/// [`RealtimeSettings::truncation_retention_ratio`] of the model's max context
-/// (fewer future truncations, better cache rate). The ratio is held separately
-/// so toggling between modes in the UI does not discard it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, IntoStaticStr, EnumIter, ImGuiReflect,
-)]
-pub enum TruncationMode {
-    Auto,
-    Disabled,
-    #[strum(serialize = "Retention ratio")]
-    #[imgui(name = "Retention ratio")]
-    RetentionRatio,
-}
-
-/// Settings for the Realtime API (WebSocket) backend. The Realtime API is a
-/// stateful, always-streaming text session. It exposes the realtime-applicable
-/// generation knobs only: `reasoning_effort` (reasoning-capable realtime models
-/// such as `gpt-realtime-2`) and `max_tokens`. It has no service-tier /
-/// verbosity / temperature / top_p surface (none are fields on the GA
-/// `RealtimeSessionCreateRequest`). `chain` keeps the server-side conversation
-/// across turns; turning it off reconnects per line so context never
-/// accumulates.
-///
-/// `reasoning_effort` defaults to off so non-reasoning realtime models (e.g.
-/// `gpt-realtime`) are not sent an unsupported field.
-///
-/// Requires a realtime-capable model in the shared `openai_model` setting.
-#[derive(Clone, Deserialize, Serialize, ImGuiReflect)]
-#[serde(default)]
-#[imgui(grid, columns = 2, open)]
-pub struct RealtimeSettings {
-    #[imgui(skip)]
-    pub system_prompt: String,
-    #[imgui(name = "Reasoning effort", enable_with = openai::ReasoningEffort::Low, help = "Only for reasoning-capable realtime models (e.g. gpt-realtime-2); \
-         leave off for gpt-realtime. Lower effort = lower latency.")]
-    pub reasoning_effort: Option<openai::ReasoningEffort>,
-    #[imgui(name = "Max output tokens")]
-    pub max_tokens: Option<u32>,
-    #[imgui(
-        name = "Chain conversation",
-        help = "Keep the server-side conversation across turns. Off = reconnect \
-         per line and translate independently; no cross-line memory."
-    )]
-    pub chain: bool,
-    #[imgui(
-        name = "Truncation",
-        help = "When the conversation exceeds the model's input-token limit:\n\
-         - Auto: drop the oldest messages\n\
-         - Disabled: never truncate (the server errors instead)\n\
-         - Retention ratio: truncate early to keep a fraction of\n\
-         \x20 the max context (fewer truncations, better cache rate)\n\
-         Only matters when chaining."
-    )]
-    pub truncation: TruncationMode,
-    /// Fraction (0.0..=1.0) of the model's max context to retain when
-    /// `truncation` is [`TruncationMode::RetentionRatio`]; ignored otherwise.
-    #[imgui(name = "Retention ratio", slider, min = 0.0, max = 1.0, format = "%.2f", enabled_if = self.truncation == TruncationMode::RetentionRatio)]
-    pub truncation_retention_ratio: f32,
-    /// Optional cap on tokens kept after the instructions
-    /// (`token_limits.post_instructions`) when `truncation` is
-    /// [`TruncationMode::RetentionRatio`]. `None` uses the model default.
-    #[imgui(name = "Token limit", enable_with = 4096, enabled_if = self.truncation == TruncationMode::RetentionRatio, help = "token_limits.post_instructions: cap on tokens kept\n\
-         after the instructions.\n\
-         Off = model default. Lower = truncate sooner but\n\
-         amortize message drops for a better cache rate.")]
-    pub truncation_post_instructions_token_limit: Option<u32>,
-    #[imgui(name = "Connection timeout (ms)*", slider, min = 100, max = 10000)]
-    pub connection_timeout: u64,
-    #[imgui(name = "Timeout (ms)*", slider, min = 100, max = 10000)]
-    pub timeout: u64,
-}
-impl Default for RealtimeSettings {
-    fn default() -> Self {
-        Self {
-            system_prompt: "You will translate the following visual novel script into English."
-                .into(),
-            reasoning_effort: None,
-            max_tokens: Some(128),
-            chain: true,
-            truncation: TruncationMode::Auto,
-            truncation_retention_ratio: 0.8,
-            truncation_post_instructions_token_limit: None,
-            connection_timeout: 3000,
-            timeout: 10000,
-        }
-    }
-}
-
 // Sections and plain values come before the tables (`chat` onwards): TOML
 // cannot hold plain values after a table.
 #[derive(Clone, Deserialize, Serialize)]
@@ -485,8 +296,6 @@ pub struct Settings {
     pub vndb_active_id: Option<String>,
 
     pub chat: ChatSettings,
-    pub responses: ResponsesSettings,
-    pub realtime: RealtimeSettings,
     /// Sizes are unscaled; they are scaled to the monitor at startup.
     pub theme: Option<Theme>,
 }
@@ -503,8 +312,6 @@ impl Default for Settings {
             show_manual_input: true,
             vndb_active_id: None,
             chat: Default::default(),
-            responses: Default::default(),
-            realtime: Default::default(),
             theme: None,
         }
     }
@@ -541,7 +348,6 @@ text_scale = 1.5
 ruby_text_type = "Romaji"
 more_variants = false
 stroke_text = false
-translator_type = "Realtime"
 auto_translate = true
 openai_api_key = "key"
 openai_api_endpoint = "https://example.com"
@@ -567,7 +373,6 @@ max_context_tokens = [10, 20]
         assert_eq!(s.window.text_scale, 1.5);
         assert_eq!(s.interface.ruby_text_type, RubyTextType::Romaji);
         assert!(!s.interface.more_variants);
-        assert_eq!(s.translation.translator_type, TranslatorType::Realtime);
         assert!(s.translation.openai_api_key == Secret("key".into()));
         assert_eq!(s.tts.auto_tts_regex.as_deref(), Some("^(.*)$"));
         assert_eq!(s.text.regex_replace, "b");

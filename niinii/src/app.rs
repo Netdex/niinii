@@ -14,8 +14,7 @@ use crate::{
         panel::{Panel, TextSize},
         settings as settings_view,
         shortcuts::Action,
-        style_editor,
-        transcript::{self, TranscriptView},
+        style_editor, transcript,
         translator::{self as translator_view, TranslatorWindow},
         vndb::{self as vndb_view, VndbView},
     },
@@ -34,7 +33,6 @@ struct Panels {
     settings: Panel,
     style_editor: Panel,
     translator: Panel,
-    transcript: Panel,
     vndb: Panel,
     help: Panel,
 }
@@ -45,7 +43,6 @@ impl Panels {
             settings: Panel::new("Settings", settings_view::SIZING),
             style_editor: Panel::new("Style Editor", style_editor::SIZING),
             translator: Panel::new("Translator", translator_view::SIZING),
-            transcript: Panel::new("Transcript", transcript::SIZING),
             vndb: Panel::new("VNDB", vndb_view::SIZING),
             help: Panel::new("About niinii", help::SIZING),
         }
@@ -83,14 +80,16 @@ pub struct App {
     scroll_lock: ScrollLockSync,
 
     settings: Settings,
-    /// Shown under the transcript until the next line.
+    /// Why the database did not start. Every line fails without it, so it
+    /// stays shown.
+    startup_error: Option<Error>,
+    /// Shown under the gloss until the next line.
     error: Option<Error>,
     tts: TtsEngine,
     history: History,
     gloss: GlossView,
     translator_window: TranslatorWindow,
     vndb_view: VndbView,
-    transcript: TranscriptView,
     panels: Panels,
     /// Editor state for the reflected settings views.
     reflect: ReflectSession,
@@ -101,10 +100,10 @@ pub struct App {
 impl App {
     pub async fn new(settings: Settings) -> Self {
         let tts = TtsEngine::new(&settings);
-        let history = History::new(&settings).await;
+        let (history, startup_error) = History::new(&settings).await;
         let translator_window = TranslatorWindow::new(&settings);
         let vndb_view = VndbView::new(
-            translator_window.backend(),
+            translator_window.handle().clone(),
             history.parser().ichiran(),
             &settings,
         );
@@ -113,13 +112,13 @@ impl App {
             no_inputs: false,
             scroll_lock: ScrollLockSync::new(false),
             settings,
+            startup_error: startup_error.map(Error::Gloss),
             error: None,
             tts,
             history,
             gloss: GlossView::new(),
             translator_window,
             vndb_view,
-            transcript: TranscriptView::new(),
             panels: Panels::new(),
             reflect: settings_view::reflect_session(),
             auto_tts_regex: CachedRegex::default(),
@@ -220,7 +219,9 @@ impl App {
         }
     }
 
-    fn show_menu(&mut self, ui: &Ui) {
+    /// Returns whether Exit was chosen.
+    fn show_menu(&mut self, ui: &Ui) -> bool {
+        let mut exit = false;
         if let Some(_token) = ui.begin_menu_bar() {
             if let Some(_menu) = ui.begin_menu("Options") {
                 ui.menu_item_toggle_no_shortcut(
@@ -257,7 +258,6 @@ impl App {
                 ui.separator();
                 self.panels.style_editor.menu_item(ui);
                 self.panels.translator.menu_item(ui);
-                self.panels.transcript.menu_item(ui);
                 self.panels.vndb.menu_item(ui);
                 ui.separator();
                 self.panels.settings.menu_item(ui);
@@ -271,6 +271,8 @@ impl App {
                 ) {
                     self.set_no_inputs(no_inputs);
                 }
+                ui.separator();
+                exit = ui.menu_item("Exit");
             }
             if let Some(_menu) = ui.begin_menu("Gloss") {
                 self.gloss.show_menu(ui);
@@ -301,24 +303,38 @@ impl App {
                     self.run(Action::PreviousLine);
                 }
             }
+            let translator = &self.translator_window;
+            let line = |idx| {
+                let line = self.history.line(idx).expect("index below the line count");
+                let translation = line
+                    .translation
+                    .and_then(|id| translator.translation_text(id));
+                (line.text.as_str(), translation)
+            };
+            if let Some(idx) = transcript::menu(ui, pos - 1, len, line) {
+                self.history.show(idx);
+            }
             {
                 let _disabled = ui.begin_disabled_with_cond(pos >= len);
                 if Action::NextLine.menu_item(ui, ">") {
                     self.run(Action::NextLine);
                 }
             }
-            if len > 0 {
-                ui.text_disabled(format!("{pos}/{len}"));
-            }
 
             ui.separator();
             self.vndb_view.show_status(&mut self.panels.vndb, ui);
         }
+        exit
     }
 
-    /// Errors for the line being shown, under the transcript.
+    /// Errors for the line being shown, under the gloss.
     fn show_notes(&self, ui: &Ui) {
-        let mut notes: Vec<String> = self.error.iter().map(|e| e.to_string()).collect();
+        let mut notes: Vec<String> = self
+            .startup_error
+            .iter()
+            .chain(&self.error)
+            .map(|e| e.to_string())
+            .collect();
         notes.extend(self.translator_window.notes(self.history.translation()));
         if notes.is_empty() {
             return;
@@ -377,6 +393,7 @@ impl App {
                 .viewport_flags_override_clear(WindowClassViewportFlags::NO_TASK_BAR_ICON),
         );
         let mut open = true;
+        let mut exit = false;
         ui.window("niinii")
             .size_constraints(TextSize::new(36.0, 5.0).px(ui), [f32::MAX, f32::MAX])
             .opened(&mut open)
@@ -385,7 +402,7 @@ impl App {
                 if no_inputs {
                     frame.pass_input_through(ui);
                 }
-                self.show_menu(ui);
+                exit = self.show_menu(ui);
 
                 if no_inputs {
                     stroke_text_with_highlight(
@@ -442,15 +459,9 @@ impl App {
         self.vndb_view
             .show(&mut panels.vndb, ui, &mut self.settings);
         help::show(&mut panels.help, ui, frame.adapter());
-        self.transcript.show(
-            &mut panels.transcript,
-            ui,
-            &mut self.history,
-            &self.translator_window,
-        );
         self.debug.show(ui);
 
-        if !open {
+        if !open || exit {
             frame.exit();
         }
     }

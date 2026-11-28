@@ -207,7 +207,7 @@ niinii needs at runtime. It is extracted over the repository root.
 | `data/pgsql/*.txt` | the EDB zip's `server_license.txt` and `commandlinetools_3rd_party_licenses.txt` |
 | `data/pgsql/data/` | the cluster, without `postmaster.opts`, `postmaster.pid`, `log/`, `pg_stat_tmp/*` and `global/config_exec_params` |
 
-niinii only runs `postgres` and `pg_ctl stop`. List the DLLs they import with
+niinii only runs `pg_ctl`, which runs `postgres`; it logs to `data/pgsql/log/`, which is not packed. List the DLLs they import with
 `objdump -p <exe> | grep "DLL Name"` (MSYS2 binutils), recursively, keeping the
 ones that are in `bin/`. For PostgreSQL 19.0 that is `icudt78`, `icuin78`,
 `icuuc78`, `libcrypto-3-x64`, `libiconv-2`, `libintl-8`, `liblz4`, `libpq`,

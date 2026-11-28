@@ -1,6 +1,6 @@
 [package]
 name = "niinii"
-version = "0.2.0"
+version = "1.0.0"
 authors = ["netdex <admin@netdex.org>"]
 edition = "2021"
 build = "build.rs"

@@ -38,32 +38,37 @@ struct Shared {
     _pg_daemon: Option<PostgresDaemon>,
 }
 impl Parser {
-    pub async fn new(settings: &Settings) -> Self {
+    /// Starts ichiran and its database. A parser whose database failed to
+    /// start is still returned, with the reason, so the failure can be shown.
+    pub async fn new(settings: &Settings) -> (Self, Option<Error>) {
         let ichiran = Ichiran::new(
             settings.ichiran.ichiran_path.path.clone(),
             settings.ichiran.ichiran_pool_size as usize,
         );
-        let pg_daemon = match ichiran.conn_params().await {
-            Ok(conn_params) => {
-                let pg_daemon = PostgresDaemon::new(
-                    &settings.ichiran.postgres_path.path,
-                    &settings.ichiran.db_path.path,
-                    conn_params,
-                    false,
-                );
-                Some(pg_daemon)
-            }
-            Err(_) => {
-                tracing::warn!("could not get db conn params from ichiran");
-                None
+        let pg_daemon = async {
+            let conn_params = ichiran.conn_params().await?;
+            PostgresDaemon::start(
+                &settings.ichiran.postgres_path.path,
+                &settings.ichiran.db_path.path,
+                conn_params,
+            )
+            .await
+        }
+        .await;
+        let (pg_daemon, error) = match pg_daemon {
+            Ok(pg_daemon) => (Some(pg_daemon), None),
+            Err(err) => {
+                tracing::error!(%err, "database did not start");
+                (None, Some(err.into()))
             }
         };
-        Self {
+        let parser = Self {
             shared: Arc::new(Shared {
                 ichiran,
                 _pg_daemon: pg_daemon,
             }),
-        }
+        };
+        (parser, error)
     }
     /// Parse the AST for display. Skips kanji info, which is fetched
     /// separately via `parse_kanji` and merged into the tree once it

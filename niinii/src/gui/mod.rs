@@ -1,9 +1,11 @@
 //! Dear ImGui on winit + wgpu. Every ImGui window is its own native window;
 //! the winit host window only anchors the main viewport and stays hidden.
 
+mod focus;
 mod fonts;
 mod frame;
 mod native;
+mod snap;
 mod style;
 mod transitions;
 
@@ -25,6 +27,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
+use focus::ReturnFocus;
 pub use fonts::{px, px2, FontSize};
 pub use frame::Frame;
 use native::NativeWindows;
@@ -114,6 +117,7 @@ struct Gui {
     platform: WinitPlatform,
     route: WinitViewportRoute,
     native: NativeWindows,
+    focus: ReturnFocus,
     _transitions: NoTransitions,
     /// DPI of the primary monitor at startup, which the style is scaled to.
     dpi: f32,
@@ -251,6 +255,7 @@ impl Gui {
             platform,
             route,
             native: NativeWindows::default(),
+            focus: ReturnFocus::default(),
             _transitions: transitions,
             dpi,
             style,
@@ -281,7 +286,11 @@ impl Gui {
             .update(&mut self.imgui, self.dpi * self.text_scale);
         let mut declared = Frame::new(self.style.applied(), Arc::clone(&self.adapter));
         let frame = self.imgui.begin_frame();
+        snap::windows(frame.ui(), px(frame.ui(), 16.0));
         build(frame.ui(), &mut declared);
+        let io = frame.ui().io();
+        self.focus
+            .update(io.want_capture_mouse() || io.want_capture_keyboard());
         self.platform.prepare_render(frame.ui(), &self.host)?;
         self.text_scale = declared.text_scale();
         if let Some(theme) = declared.take_saved_theme() {

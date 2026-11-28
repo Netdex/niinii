@@ -14,4 +14,6 @@ pub enum IchiranError {
     Server(String),
     #[error("ichiran-cli server has gone away")]
     ServerGone,
+    #[error("PostgreSQL: {0}")]
+    Postgres(String),
 }

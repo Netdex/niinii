@@ -83,9 +83,11 @@ impl Drop for PendingParse {
 }
 
 impl History {
-    pub async fn new(settings: &Settings) -> Self {
-        Self {
-            parser: Parser::new(settings).await,
+    /// Also returns why the parser's database did not start, if it did not.
+    pub async fn new(settings: &Settings) -> (Self, Option<parser::Error>) {
+        let (parser, error) = Parser::new(settings).await;
+        let history = Self {
+            parser,
             match_regex: CachedRegex::default(),
             lines: VecDeque::new(),
             cursor: 0,
@@ -94,7 +96,8 @@ impl History {
             last_clipboard: String::new(),
             last_clipboard_seq: 0,
             events: VecDeque::new(),
-        }
+        };
+        (history, error)
     }
 
     pub fn parser(&self) -> &Parser {
@@ -153,9 +156,9 @@ impl History {
         }
     }
 
-    /// All lines, oldest first.
-    pub fn lines(&self) -> impl Iterator<Item = &Line> {
-        self.lines.iter()
+    /// The line at `idx`, oldest first.
+    pub fn line(&self, idx: usize) -> Option<&Line> {
+        self.lines.get(idx)
     }
 
     /// Identifies the newest line; changes whenever a line is added.

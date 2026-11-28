@@ -27,9 +27,10 @@ Runtime: Japanese support needs `ichiran-cli` and a PostgreSQL instance with the
 
 - **Dependencies.** `dear-imgui-rs`, `dear-imgui-winit` and `dear-imgui-wgpu` are released together and must be updated together. Vendored crates in `third-party/` carry local changes; `third-party/README.md` lists why each is there, what changed and how to update it. Keep it current when vendoring or patching.
 - **Renderer.** Transparent windows need DX12's DirectComposition swapchain or, on OpenGL, the alpha pixel format from the patched `wgpu-hal`. VMware guests have no DX12, hence the OpenGL fallback.
-- **Native windows.** Every ImGui window is its own native window. ImGui's `NoInputs` viewport flag only passes input to windows of the same thread, so click-through uses native hit-testing instead.
+- **Child processes.** Release builds have no console (`windows_subsystem`), so console programs must be spawned with `CREATE_NO_WINDOW` or each opens a console window.
+- **Native windows.** Every ImGui window is its own native window. ImGui's `NoInputs` viewport flag only passes input to windows of the same thread, so click-through uses native hit-testing instead. Win32 window calls stay in `gui/`.
 - **Sizes.** ImGui works in physical pixels. Fixed lengths are written for 100% scale and converted with `gui::px`; window sizes are in text units (`TextSize`).
-- **Settings file.** `Settings` sections are `#[serde(flatten)]`ed so `niinii.toml` stays a flat list of keys. Plain values must come before the tables (`chat`, `responses`, `realtime`, `theme`): TOML cannot hold values after a table.
+- **Settings file.** `Settings` sections are `#[serde(flatten)]`ed so `niinii.toml` stays a flat list of keys. Plain values must come before the tables (`chat`, `theme`): TOML cannot hold values after a table.
 - **Translator state.** Backends are command/event/state stores publishing snapshots through `ArcSwap`; UI reads never block or `await`. Per-request settings are snapshotted into `TranslateConfig` at submission; backends never read `Settings` live.
 - **Prompt caching.** The `chat` backend puts the same `LINE_PREFIX` on every unpinned user line, history and live, so a line's message is byte-identical when it later becomes history. Keep it that way, or the request prefix stops being cacheable.
 - **UI tests.** Dear ImGui Test Engine is process-global, so all scenarios run in one `#[test]`. Test contexts must not use `imgui.ini`, or window sizes leak between runs.
