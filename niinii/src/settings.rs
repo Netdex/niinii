@@ -78,9 +78,8 @@ pub struct IchiranSettings {
         name = "Workers*",
         min = 1,
         max = 64,
-        help = "Number of resident ichiran-cli workers. \
-         More = better parse parallelism, but each worker holds a Postgres \
-         connection. Takes effect on restart."
+        help = "Resident ichiran-cli workers; lines parsed in parallel. \
+         Each holds a Postgres connection."
     )]
     pub ichiran_pool_size: u32,
     #[imgui(name = "Postgres bin*", help = "Path of postgres 'bin' directory")]
@@ -119,7 +118,7 @@ pub struct InterfaceSettings {
     /// Search for different ways to interpret a phrase.
     #[imgui(
         name = "Alternate interpretations",
-        help = "Search for different ways to interpret a phrase"
+        help = "Alternative interpretations of a phrase"
     )]
     pub more_variants: bool,
     #[imgui(name = "Stroke text")]
@@ -206,7 +205,7 @@ pub struct ChatSettings {
     /// caches.
     #[imgui(
         name = "Context tokens",
-        help = "Target/threshold. For limiting context size while optimizing usage of prefix caches"
+        help = "Target/threshold: past the threshold, the oldest lines are trimmed to the target"
     )]
     pub max_context_tokens: ContextLimit,
     #[imgui(
@@ -238,15 +237,12 @@ pub struct ChatSettings {
     /// May require ID verification for some models.
     #[imgui(
         name = "Stream",
-        help = "Use streaming API (may require ID verification for some models)"
+        help = "Stream responses (some models require ID verification)"
     )]
     pub stream: bool,
     #[imgui(name = "Service tier")]
     pub service_tier: Option<openai::ServiceTier>,
-    #[imgui(
-        name = "Reasoning effort",
-        help = "Effort for reasoning models (GPT-5 and o3 models)"
-    )]
+    #[imgui(name = "Reasoning effort", help = "Reasoning models only")]
     pub reasoning_effort: Option<openai::ReasoningEffort>,
     #[imgui(name = "Verbosity")]
     pub verbosity: Option<openai::Verbosity>,

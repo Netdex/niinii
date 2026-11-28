@@ -19,6 +19,8 @@ cargo test -p niinii        # includes the headless UI tests (niinii/tests/ui.rs
 cargo build --features tracing-tracy    # Tracy profiler support
 cargo build --features tracing-chrome   # Chrome tracing support
 cargo build --features voicevox         # Text-to-speech (Windows only)
+
+pwsh build/package.ps1   # release .7z, installer and notes in target/package/ (needs 7-Zip, NSIS)
 ```
 
 Runtime: Japanese support needs `ichiran-cli` and a PostgreSQL instance with the Ichiran database, configured in `niinii.toml` (read at startup, written back on exit). `data/` holds these for packaged builds; `docs/ichiran.md` covers rebuilding and packing them.
@@ -40,6 +42,7 @@ Runtime: Japanese support needs `ichiran-cli` and a PostgreSQL instance with the
 - Only add a comment when it explains a requirement or constraint that is not self-evident from the code (e.g. an OS quirk, an API contract, a non-obvious invariant). Don't restate what the code does.
 - Comments must stand alone against the current code. Don't describe history, previous implementations, alternatives that were tried, or why something changed -- that belongs in commit messages.
 - Keep comments concise: a line or two, not paragraphs.
+- The same applies to user-visible text (labels, help markers, tooltips, the About window, errors): matter of fact and concise, no prose. State what something is or does, not how to feel about it or why it was built.
 
 ## Target Platform
 

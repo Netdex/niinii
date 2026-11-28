@@ -4,7 +4,7 @@ niinii runs `data/ichiran-cli.exe` against a PostgreSQL server in `data/pgsql`.
 `ichiran-cli.exe` is an SBCL image with ichiran, its caches and the connection
 settings baked in, so updating any of ichiran, its database or SBCL means
 rebuilding it. `data/` is gitignored; this is the only record of how it is put
-together. The runtime subset of it is packed into `deploy/ichiran-YYMMDD.7z`
+together. The runtime subset of it is packed into `build/ichiran-YYMMDD.7z`
 (see [Packing](#packing)).
 
 ## Components
@@ -193,7 +193,7 @@ Also compare `jmdict/conj.csv` and `jmdict/conjo.csv` with jmdictdb's.
 
 ## Packing
 
-`deploy/ichiran-YYMMDD.7z` (Git LFS) holds a ready-to-run `data/` with only what
+`build/ichiran-YYMMDD.7z` (Git LFS) holds a ready-to-run `data/` with only what
 niinii needs at runtime. It is extracted over the repository root.
 
 | Path | Contents |
@@ -251,4 +251,4 @@ expected to match.
 ```
 
 Extracting needs 256 MB of memory for the dictionary. Replace the old archive in
-`deploy/` with `git rm`, and update the name in `.github/workflows/rust.yaml`.
+`build/` with `git rm`, and update the name in `.github/workflows/rust.yaml`.
