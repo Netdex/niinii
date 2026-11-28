@@ -1,6 +1,6 @@
 # Packs a release into target/package/: niinii_<version>_x86_64-pc-windows-msvc
 # as a .7z and a -setup.exe installer, and the release notes in notes.md.
-# Needs 7-Zip and NSIS.
+# Needs 7-Zip and Inno Setup 6.
 #
 #   pwsh build/package.ps1            # builds niinii first
 #   pwsh build/package.ps1 -NoBuild   # packs target/release/niinii.exe as is
@@ -11,9 +11,14 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Split-Path $PSScriptRoot)
 
 $7z = 'C:\Program Files\7-Zip\7z.exe'
-$makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+$inno = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+    Where-Object DisplayName -like 'Inno Setup*' | Select-Object -First 1
+if (-not $inno) { throw 'Inno Setup is not installed' }
+$iscc = Join-Path $inno.InstallLocation 'ISCC.exe'
 $target = 'x86_64-pc-windows-msvc'
-$meta = cargo metadata --format-version 1 --locked | ConvertFrom-Json
+$meta = cargo metadata --format-version 1 --locked --no-deps | ConvertFrom-Json
 $version = ($meta.packages | Where-Object name -eq 'niinii').version
 $name = "niinii_${version}_$target"
 $out = Join-Path (Get-Location) 'target\package'
@@ -47,60 +52,18 @@ try {
 Push-Location $stage
 & $7z a -t7z $archive * | Out-Null
 Pop-Location
-
-# The installer carries the archive as a console self-extractor, which is
-# 7-Zip's SFX module with the archive appended.
-$sfx = Join-Path $out "$name-sfx.exe"
-$stream = [IO.File]::Create($sfx)
-try {
-    foreach ($part in (Join-Path (Split-Path $7z) '7zCon.sfx'), $archive) {
-        $in = [IO.File]::OpenRead($part)
-        try { $in.CopyTo($stream) } finally { $in.Close() }
-    }
-} finally {
-    $stream.Close()
-}
-& $makensis /V2 "/DVERSION=$version" "/DSFX=$sfx" "/DOUTFILE=$installer" build\niinii.nsi
-Remove-Item $sfx
-
-# The same figures 7-Zip reports when testing an archive: CRC is the sum of
-# the files' CRCs.
-$size = [uint64]0; $crc = [uint64]0; $files = 0; $folders = 0
-$physical = [uint64]0; $headers = [uint64]0; $entry = @{}
-foreach ($line in (& $7z l -slt $archive) + '') {
-    if ($line -match '^Physical Size = (\d+)') { $physical = [uint64]$matches[1] }
-    elseif ($line -match '^Headers Size = (\d+)') { $headers = [uint64]$matches[1] }
-    elseif ($line -match '^(\w[\w ]*) = (.*)$') { $entry[$matches[1]] = $matches[2] }
-    elseif ($line -eq '' -and $entry.Path) {
-        if ($entry.Attributes -like 'D*') { $folders++ }
-        elseif ($entry.ContainsKey('Size')) {
-            $files++
-            $size += [uint64]$entry.Size
-            if ($entry.CRC) { $crc = ($crc + [Convert]::ToUInt64($entry.CRC, 16)) % ([uint64]1 -shl 32) }
-        }
-        $entry = @{}
-    }
-}
-$n = { param($v) $v.ToString('N0', [cultureinfo]::InvariantCulture).Replace(',', ' ') }
+& $iscc /Q "/DVersion=$version" "/DStage=$stage" "/DOutDir=$out" "/DOutName=$name-setup" `
+    "/DThreads=$([Environment]::ProcessorCount)" build\niinii.iss
 
 $previous = git tag --list 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$version" } | Select-Object -First 1
-$ichiranDate = $ichiran.BaseName -replace '^ichiran-', ''
 @"
 **Full Changelog**: https://github.com/Netdex/niinii/compare/$previous...v$version
 
 ### Package
 - niinii $version
-- Ichiran $ichiranDate
+- Ichiran $($ichiran.BaseName -replace '^ichiran-', '')
 - SBCL $sbcl
 - PostgreSQL $postgres
-
-``````
-Size: $(& $n $size)
-Packed Size: $(& $n ($physical - $headers))
-Folders: $(& $n $folders)
-Files: $(& $n $files)
-CRC: $('{0:X8}' -f $crc)
-``````
 "@ | Set-Content -Encoding utf8 (Join-Path $out 'notes.md')
 
 Write-Host $archive

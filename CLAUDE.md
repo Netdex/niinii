@@ -20,7 +20,7 @@ cargo build --features tracing-tracy    # Tracy profiler support
 cargo build --features tracing-chrome   # Chrome tracing support
 cargo build --features voicevox         # Text-to-speech (Windows only)
 
-pwsh build/package.ps1   # release .7z, installer and notes in target/package/ (needs 7-Zip, NSIS)
+pwsh build/package.ps1   # release .7z, installer and notes in target/package/ (needs 7-Zip, Inno Setup 6)
 ```
 
 Runtime: Japanese support needs `ichiran-cli` and a PostgreSQL instance with the Ichiran database, configured in `niinii.toml` (read at startup, written back on exit). `data/` holds these for packaged builds; `docs/ichiran.md` covers rebuilding and packing them.
