@@ -56,7 +56,7 @@ experience.
 ## Build
 Prepackaged builds are available in the
 [Releases](https://github.com/Netdex/niinii/releases) section of this
-repository. These releases are seldom published and may be missing many unstable features. You may download bleeding-edge builds from [GitHub Actions](https://github.com/Netdex/niinii/actions).
+repository: an installer (`-setup.exe`) and a portable `.7z`. These releases are seldom published and may be missing many unstable features. You may download bleeding-edge builds from [GitHub Actions](https://github.com/Netdex/niinii/actions).
 
 The only target that is properly maintained is `x86_64-pc-windows-msvc`. There's
 nothing stopping it from working on other targets (e.g. Linux), but additional

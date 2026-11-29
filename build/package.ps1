@@ -1,5 +1,5 @@
 # Packs a release into target/package/: niinii_<version>_x86_64-pc-windows-msvc
-# as a .zip and a -setup.exe installer, and the release notes in notes.md.
+# as a -setup.exe installer and a portable .7z, and the release notes in notes.md.
 # Needs 7-Zip and Inno Setup.
 #
 #   pwsh build/package.ps1            # builds niinii first
@@ -23,7 +23,7 @@ $version = ($meta.packages | Where-Object name -eq 'niinii').version
 $name = "niinii_${version}_$target"
 $out = Join-Path (Get-Location) 'target\package'
 $stage = Join-Path $out $name
-$archive = Join-Path $out "$name.zip"
+$archive = Join-Path $out "$name.7z"
 $installer = Join-Path $out "$name-setup.exe"
 
 if (-not $NoBuild) {
@@ -51,7 +51,7 @@ try {
 }
 
 Push-Location $stage
-& $7z a -tzip -mmt=on $archive * | Out-Null
+& $7z a -t7z $archive * | Out-Null
 Pop-Location
 & $iscc /Q "/DVersion=$version" "/DStage=$stage" "/DOutDir=$out" "/DOutName=$name-setup" `
     "/DThreads=$([Environment]::ProcessorCount)" build\niinii.iss
@@ -59,6 +59,10 @@ Pop-Location
 $previous = git tag --list 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$version" } | Select-Object -First 1
 @"
 **Full Changelog**: https://github.com/Netdex/niinii/compare/$previous...v$version
+
+### Download
+- Installer: ``$name-setup.exe``
+- Portable: ``$name.7z``
 
 ### Package
 - niinii $version
