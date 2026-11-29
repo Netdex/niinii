@@ -289,8 +289,10 @@ impl Gui {
         snap::windows(frame.ui(), px(frame.ui(), 16.0));
         build(frame.ui(), &mut declared);
         let io = frame.ui().io();
-        self.focus
-            .update(io.want_capture_mouse() || io.want_capture_keyboard());
+        self.focus.update(
+            io.want_capture_mouse() || io.want_capture_keyboard(),
+            declared.on_top(),
+        );
         self.platform.prepare_render(frame.ui(), &self.host)?;
         self.text_scale = declared.text_scale();
         if let Some(theme) = declared.take_saved_theme() {
