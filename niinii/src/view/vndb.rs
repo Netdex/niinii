@@ -179,6 +179,8 @@ impl VndbView {
             TableColumnSetup::new("platforms").stretch_weight(1.0),
             TableColumnSetup::new("developer").stretch_weight(1.0),
         ];
+        // Every row is two lines: the title, then the alternative title.
+        let row_height = 2.0 * ui.text_line_height() + unsafe { ui.style() }.item_spacing()[1];
         if let Some(_t) = ui.begin_table_header_with_flags("results", columns, table_flags) {
             for vn in state.search_results.iter() {
                 let _id = ui.push_id(&vn.id);
@@ -187,33 +189,51 @@ impl VndbView {
                     .as_ref()
                     .map(|a| a.summary.id == vn.id)
                     .unwrap_or(false);
+                let devs: Vec<&str> = vn.developers.iter().map(|d| d.name.as_str()).collect();
+                let alttitle = vn.alttitle.as_deref().filter(|s| !s.is_empty());
+                ui.table_next_row_with_flags(TableRowFlags::empty(), row_height);
                 ui.table_next_column();
                 // Whole-row selectable -- click the row to set it active.
-                let label = format!("{}##row", vn.id);
                 if ui
-                    .selectable_config(label)
+                    .selectable_config(format!("{}##row", vn.id))
                     .span_all_columns(true)
+                    .flags(SelectableFlags::ALLOW_OVERLAP)
+                    .size([0.0, row_height])
                     .selected(active)
                     .build()
                 {
                     settings.vndb_active_id = Some(vn.id.clone());
                     vndb.set_active(vn.clone());
                 }
-                ui.table_next_column();
-                ui.text_wrapped(&vn.title);
-                if let Some(alt) = vn.alttitle.as_ref().filter(|s| !s.is_empty()) {
-                    ui.text_disabled(alt);
-                }
-                if let Some(desc) = vn.description.as_ref().filter(|s| !s.is_empty()) {
-                    if ui.is_item_hovered_with_flags(ItemHoveredFlags::FOR_TOOLTIP) {
-                        let cleaned = clean_description(desc);
-                        if !cleaned.is_empty() {
-                            ui.tooltip(|| {
-                                let _w = ui.push_text_wrap_pos(px(ui, 400.0));
-                                ui.text_wrapped(&cleaned);
-                            });
+                // Cells clip their text; the tooltip has it in full.
+                if ui.is_item_hovered_with_flags(ItemHoveredFlags::FOR_TOOLTIP) {
+                    ui.tooltip(|| {
+                        let _w = ui.push_text_wrap_pos(px(ui, 400.0));
+                        ui.text_wrapped(&vn.title);
+                        if let Some(alt) = alttitle {
+                            ui.text_disabled(alt);
                         }
-                    }
+                        if !devs.is_empty() {
+                            ui.text_wrapped(devs.join(", "));
+                        }
+                        if !vn.platforms.is_empty() {
+                            ui.text_wrapped(vn.platforms.join(", "));
+                        }
+                        let cleaned = vn
+                            .description
+                            .as_deref()
+                            .map(clean_description)
+                            .unwrap_or_default();
+                        if !cleaned.is_empty() {
+                            ui.separator();
+                            ui.text_wrapped(&cleaned);
+                        }
+                    });
+                }
+                ui.table_next_column();
+                ui.text(&vn.title);
+                if let Some(alt) = alttitle {
+                    ui.text_disabled(alt);
                 }
                 ui.table_next_column();
                 ui.text(vn.released.as_deref().unwrap_or(""));
@@ -226,10 +246,9 @@ impl VndbView {
                     _ => ui.text(""),
                 }
                 ui.table_next_column();
-                ui.text_wrapped(vn.platforms.join(", "));
+                ui.text(vn.platforms.join(", "));
                 ui.table_next_column();
-                let devs: Vec<&str> = vn.developers.iter().map(|d| d.name.as_str()).collect();
-                ui.text_wrapped(devs.join(", "));
+                ui.text(devs.join(", "));
             }
         }
     }
