@@ -43,7 +43,8 @@ $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem'
 try {
     $postgres = (& "$stage\data\pgsql\bin\postgres.exe" --version) -replace '^.*\) ', ''
     Push-Location "$stage\data"
-    $sbcl = (& .\ichiran-cli.exe -e '(princ (lisp-implementation-version))') -replace ' .*', ''
+    # -e also prints the form's value on a second line.
+    $sbcl = & .\ichiran-cli.exe -e '(princ (lisp-implementation-version))' | Select-Object -First 1
     Pop-Location
 } finally {
     $env:PATH = $path
