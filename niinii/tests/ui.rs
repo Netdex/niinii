@@ -13,6 +13,7 @@ use dear_imgui_test_engine::{
 };
 
 use niinii::{
+    gui::content_height,
     settings::Settings,
     view::{
         help,
@@ -317,4 +318,50 @@ fn ui() {
             "{title}: content {content} wider than {inside}"
         );
     }
+
+    // A window sized by `content_height` grows and shrinks with its content,
+    // keeps the width it was given, and never shows a scrollbar on the way.
+    let mut fitted = Vec::new();
+    let mut scrollbar_frames = 0;
+    for lines in [10, 3, 6] {
+        for _ in 0..4 {
+            context.prepare_frame(FramePrepareOptions::new([1280.0, 720.0], 1.0 / 60.0));
+            let ui = context.frame();
+            let fit = content_height(ui, "Fit");
+            let height = fit.map(|fit| fit.height);
+            let mut flags = WindowFlags::empty();
+            flags.set(WindowFlags::NO_SCROLLBAR, fit.is_some_and(|fit| fit.fits));
+            ui.window("Fit")
+                .size([300.0, 500.0], Condition::FirstUseEver)
+                .size_constraints(
+                    [0.0, height.unwrap_or(0.0)],
+                    [f32::MAX, height.unwrap_or(f32::MAX)],
+                )
+                .flags(flags)
+                .build(|| {
+                    for n in 0..lines {
+                        ui.text(format!("line {n}"));
+                    }
+                });
+            context.end_frame();
+            let name = CString::new("Fit").unwrap();
+            // SAFETY: a read of window state between frames, on the UI thread.
+            if unsafe { (*sys::igFindWindowByName(name.as_ptr())).ScrollbarY } {
+                scrollbar_frames += 1;
+            }
+        }
+        let name = CString::new("Fit").unwrap();
+        // SAFETY: a read of window state between frames, on the UI thread.
+        let window = unsafe { &*sys::igFindWindowByName(name.as_ptr()) };
+        let fit = window.ContentSize.y + 2.0 * window.WindowPadding.y + window.DecoOuterSizeY1;
+        assert!(
+            (window.Size.y - fit).abs() < 1.0,
+            "{lines} lines: height {} for {fit}",
+            window.Size.y
+        );
+        assert_eq!(window.Size.x, 300.0);
+        fitted.push(window.Size.y);
+    }
+    assert!(fitted[0] > fitted[2] && fitted[2] > fitted[1], "{fitted:?}");
+    assert_eq!(scrollbar_frames, 0, "frames with a scrollbar while fitting");
 }

@@ -1,6 +1,7 @@
 //! Dear ImGui on winit + wgpu. Every ImGui window is its own native window;
 //! the winit host window only anchors the main viewport and stays hidden.
 
+mod fit;
 mod focus;
 mod fonts;
 mod frame;
@@ -27,6 +28,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
+pub use fit::content_height;
 use focus::ReturnFocus;
 pub use fonts::{px, px2, FontSize};
 pub use frame::Frame;
