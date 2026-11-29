@@ -1,6 +1,6 @@
 use std::io::Read;
 
-use dear_imgui_rs::{Context, FontConfig, FontSource, Ui};
+use dear_imgui_rs::{sys, Context, FontConfig, FontSource, Ui};
 use flate2::bufread::GzDecoder;
 
 const SARASA_MONO_J: &[u8] = include_bytes!("../../res/sarasa-mono-j-regular.ttf.gz");
@@ -37,8 +37,23 @@ pub fn px2(ui: &Ui, [w, h]: [f32; 2]) -> [f32; 2] {
     [px(ui, w), px(ui, h)]
 }
 
+/// Side of the atlas texture at startup. Large enough for a session's kanji
+/// at 100% scale, so the atlas rarely has to make space: doing so discards
+/// sizes not drawn in the last two frames, and Dear ImGui's FreeType loader
+/// can then rasterize glyphs at another size's scale.
+const ATLAS_SIZE: i32 = 2048;
+
 /// Installs the CJK font as the default font.
 pub(super) fn load(imgui: &mut Context) {
+    let atlas = imgui.font_atlas().raw();
+    // SAFETY: the atlas belongs to `imgui` and has no texture yet; these only
+    // shape the texture it creates. The font has no color glyphs, so one
+    // byte per pixel is enough.
+    unsafe {
+        (*atlas).TexMinWidth = ATLAS_SIZE;
+        (*atlas).TexMinHeight = ATLAS_SIZE;
+        (*atlas).TexDesiredFormat = sys::ImTextureFormat_Alpha8;
+    }
     let mut ttf = Vec::new();
     GzDecoder::new(SARASA_MONO_J)
         .read_to_end(&mut ttf)
