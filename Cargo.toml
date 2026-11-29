@@ -3,7 +3,6 @@
 dear-imgui-reflect = { path = "third-party/dear-imgui-reflect" }
 dear-imgui-reflect-derive = { path = "third-party/dear-imgui-reflect-derive" }
 dear-imgui-winit = { path = "third-party/dear-imgui-winit" }
-wgpu-hal = { path = "third-party/wgpu-hal" }
 
 [workspace]
 members = ["niinii", "ichiran", "openai", "vndb"]

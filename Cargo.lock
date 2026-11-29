@@ -2247,6 +2247,7 @@ dependencies = [
  "vndb",
  "vvcore",
  "wgpu",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winit",
  "winres",
@@ -4946,6 +4947,8 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",

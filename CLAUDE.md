@@ -28,7 +28,7 @@ Runtime: Japanese support needs `ichiran-cli` and a PostgreSQL instance with the
 ## Constraints
 
 - **Dependencies.** `dear-imgui-rs`, `dear-imgui-winit` and `dear-imgui-wgpu` are released together and must be updated together. Vendored crates in `third-party/` carry local changes; `third-party/README.md` lists why each is there, what changed and how to update it. Keep it current when vendoring or patching.
-- **Renderer.** Transparent windows need DX12's DirectComposition swapchain or, on OpenGL, the alpha pixel format from the patched `wgpu-hal`. VMware guests have no DX12, hence the OpenGL fallback.
+- **Renderer.** Transparent windows need DirectComposition swapchains. `gui/render` uses DX12 through wgpu where a hardware adapter has it, else its own DX11 renderer (VMware guests have no DX12); `NIINII_RENDERER=d3d11` forces DX11. wgpu has no DX11 backend.
 - **Child processes.** Release builds have no console (`windows_subsystem`), so console programs must be spawned with `CREATE_NO_WINDOW` or each opens a console window.
 - **Native windows.** Every ImGui window is its own native window. ImGui's `NoInputs` viewport flag only passes input to windows of the same thread, so click-through uses native hit-testing instead. Win32 window calls stay in `gui/`.
 - **Sizes.** ImGui works in physical pixels. Fixed lengths are written for 100% scale and converted with `gui::px`; window sizes are in text units (`TextSize`).
