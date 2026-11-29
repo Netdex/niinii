@@ -1,6 +1,6 @@
 # Packs a release into target/package/: niinii_<version>_x86_64-pc-windows-msvc
 # as a .7z and a -setup.exe installer, and the release notes in notes.md.
-# Needs 7-Zip and Inno Setup 6.
+# Needs 7-Zip and Inno Setup.
 #
 #   pwsh build/package.ps1            # builds niinii first
 #   pwsh build/package.ps1 -NoBuild   # packs target/release/niinii.exe as is
