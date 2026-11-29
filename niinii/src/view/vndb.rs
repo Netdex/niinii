@@ -7,7 +7,7 @@ use ichiran::prelude::Ichiran;
 
 use crate::{
     settings::Settings,
-    translator::Backend,
+    translator::ChatHandle,
     view::{
         mixins::{error_note, form_cell, form_grid},
         panel::{Panel, Sizing, TextSize},
@@ -55,14 +55,14 @@ pub struct VndbView {
 impl VndbView {
     /// Create the view and spawn the VNDB writer task.
     ///
-    /// `backend` receives the active VN's prompt fragment via
-    /// `set_system_addendum`, regardless of which translator backend is active.
+    /// `translator` receives the active VN's prompt fragment via
+    /// `set_system_addendum`.
     /// `ichiran` is used to push character names into the dictionary whenever
     /// the active VN changes, so the segmenter recognises them as proper nouns.
-    pub fn new(backend: Arc<dyn Backend>, ichiran: Ichiran, settings: &Settings) -> Self {
+    pub fn new(translator: ChatHandle, ichiran: Ichiran, settings: &Settings) -> Self {
         let vndb = vndb::spawn(
             move |prompt: Option<Arc<str>>| {
-                backend.set_system_addendum(prompt);
+                translator.set_system_addendum(prompt);
             },
             ichiran,
         );

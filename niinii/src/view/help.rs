@@ -25,14 +25,14 @@ pub fn show(panel: &mut Panel, ui: &Ui, adapter: &str) {
                 ui.separator();
 
                 if ui.collapsing_header("Usage", TreeNodeFlags::DEFAULT_OPEN) {
-                    wrap_bullet(ui, "With Options > Watch clipboard on, copied text (e.g. from a text hooker) is glossed. Options > Show input lets you type text instead.");
-                    wrap_bullet(ui, "Hover a word for its dictionary entry; click it to keep the entry open in its own window.");
-                    wrap_bullet(ui, "Translate sends the line to the translator configured under Options > Translator. Auto-translate translates every new line.");
-                    wrap_bullet(ui, "The last lines are kept; step through them with the arrows in the menu bar, or open Options > Transcript to see them with their translations.");
+                    wrap_bullet(ui, "Options > Watch clipboard: gloss copied text. Options > Show input: type text.");
+                    wrap_bullet(ui, "Hover a word: dictionary entry. Click: open the entry in its own window.");
+                    wrap_bullet(ui, "Translate: translate the shown line. Auto-translate: translate every new line. Translator settings: Options > Translator.");
+                    wrap_bullet(ui, "< and >: previous and next line. Line count: pick a line.");
                 }
 
                 if ui.collapsing_header("Keyboard shortcuts", TreeNodeFlags::DEFAULT_OPEN) {
-                    text_disabled_wrapped(ui, "While a niinii window has focus and no text field is active.");
+                    text_disabled_wrapped(ui, "When a niinii window has focus, outside text fields.");
                     if let Some(_table) =
                         ui.begin_table_with_flags("shortcuts", 2, TableFlags::NO_SAVED_SETTINGS)
                     {
@@ -57,15 +57,15 @@ pub fn show(panel: &mut Panel, ui: &Ui, adapter: &str) {
                         ui.table_next_column();
                         ui.text("ScrLk");
                         ui.table_next_column();
-                        ui.text_wrapped("Toggle interaction (works while the game has focus)");
+                        ui.text_wrapped("Toggle interaction (any window)");
                     }
                 }
 
                 if ui.collapsing_header("Credits", TreeNodeFlags::DEFAULT_OPEN) {
-                    wrap_bullet(ui, "Segmentation by Ichiran (github.com/tshatrov/ichiran).");
+                    wrap_bullet(ui, "Segmentation: Ichiran (github.com/tshatrov/ichiran)");
                     wrap_bullet(ui, "JMdict and KANJIDIC2 dictionary files are the property of the Electronic Dictionary Research and Development Group (edrdg.org), used in conformance with the Group's licence.");
-                    wrap_bullet(ui, "Character data from VNDB (vndb.org).");
-                    wrap_bullet(ui, "Third-party licenses are listed in NOTICE.");
+                    wrap_bullet(ui, "Character data: VNDB (vndb.org)");
+                    wrap_bullet(ui, "Third-party licenses: NOTICE");
                 }
         },
     );

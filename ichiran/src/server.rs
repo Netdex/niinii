@@ -14,13 +14,13 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStderr, Command},
     sync::{mpsc, oneshot, Mutex},
 };
 use tracing::{Instrument, Level};
 
-use crate::error::IchiranError;
+use crate::{error::IchiranError, CREATE_NO_WINDOW};
 
 /// Truncate a sexp for log output so we don't spam the trace with
 /// multi-kilobyte JSON payloads.
@@ -137,10 +137,12 @@ async fn spawn_worker(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()?;
 
     let stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
     let mut reader = BufReader::new(stdout);
 
     // Wait for READY handshake. Skip any preamble lines (banner, NIL, etc).
@@ -148,8 +150,12 @@ async fn spawn_worker(
         let mut line = String::new();
         let n = reader.read_line(&mut line).await?;
         if n == 0 {
+            // Why it exited, such as a missing DLL, is on stderr.
+            let mut why = String::new();
+            let _ = stderr.read_to_string(&mut why).await;
             return Err(IchiranError::Server(format!(
-                "ichiran-cli worker {worker_id} exited before READY"
+                "ichiran-cli worker {worker_id} exited before READY: {}",
+                why.trim()
             )));
         }
         if line.trim_end() == "READY" {
@@ -160,8 +166,18 @@ async fn spawn_worker(
 
     tracing::info!(worker_id, pid = ?child.id(), "ichiran-cli worker ready");
 
+    tokio::spawn(log_stderr(worker_id, stderr));
     tokio::spawn(worker_loop(worker_id, child, stdin, reader, queue));
     Ok(())
+}
+
+/// Drains stderr into the log. Left unread, the pipe fills and the worker
+/// blocks on its next write.
+async fn log_stderr(worker_id: usize, stderr: ChildStderr) {
+    let mut lines = BufReader::new(stderr).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        tracing::warn!(worker_id, %line, "ichiran-cli stderr");
+    }
 }
 
 async fn worker_loop(

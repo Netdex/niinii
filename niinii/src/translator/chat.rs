@@ -1,6 +1,6 @@
 //! Chat Completions backend for the translator runtime.
 //!
-//! Implements [`Backend`] for [`ChatBackend`]. Shape:
+//! Shape:
 //!
 //! - Commands (external, from the UI): translate, cancel, edit the context
 //!   buffer, refresh the models list.
@@ -32,7 +32,7 @@ use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
-use super::{Backend, ExchangeId, ExchangeView, Response, TranslateConfig, UsageView};
+use super::{ExchangeId, Response, TranslateConfig};
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,9 +44,8 @@ pub struct ContextMessage {
     pub message: Message,
 }
 
-/// Chat-internal exchange record. Keeps the raw `user_message` for context
-/// push-back and the native `chat::Usage`; projected to the shared
-/// [`ExchangeView`] by [`Backend::exchange`].
+/// One line's translation. Keeps the raw `user_message` for context
+/// push-back.
 #[derive(Clone, Debug)]
 pub struct ChatExchange {
     pub id: ExchangeId,
@@ -551,51 +550,12 @@ impl ChatHandle {
     pub fn set_system_addendum(&self, text: Option<Arc<str>>) {
         self.send(ChatCommand::SetSystemAddendum(text));
     }
-}
-
-fn usage_view(usage: &Usage) -> UsageView {
-    UsageView {
-        input_tokens: usage.prompt_tokens,
-        cached_tokens: usage
-            .prompt_tokens_details
-            .as_ref()
-            .map(|d| d.cached_tokens)
-            .unwrap_or_default(),
-        output_tokens: usage.completion_tokens,
-        reasoning_tokens: usage
-            .completion_tokens_details
-            .as_ref()
-            .map(|d| d.reasoning_tokens)
-            .unwrap_or_default(),
-        total_tokens: usage.total_tokens,
+    pub fn exchange(&self, id: ExchangeId) -> Option<ChatExchange> {
+        self.state().exchange(id).cloned()
     }
-}
-
-impl Backend for ChatHandle {
-    // Inherent methods take precedence in method-call syntax, so these delegate
-    // to them without recursing into the trait method.
-    fn translate(&self, text: String, config: Arc<TranslateConfig>) -> ExchangeId {
-        self.translate(text, config)
-    }
-    fn cancel(&self, id: ExchangeId) {
-        self.cancel(id)
-    }
-    fn refresh_models(&self) {
-        self.refresh_models();
-    }
-    fn set_system_addendum(&self, text: Option<Arc<str>>) {
-        self.set_system_addendum(text);
-    }
-    fn exchange(&self, id: ExchangeId) -> Option<ExchangeView> {
-        let state = self.state();
-        state.exchange(id).map(|ex| ExchangeView {
-            id: ex.id,
-            model: ex.model.clone(),
-            response: ex.response.clone(),
-            usage: ex.usage.as_ref().map(usage_view),
-        })
-    }
-    fn last_error(&self) -> Option<Arc<str>> {
+    /// Most recent error not tied to an exchange (model refresh, connection).
+    /// An exchange's own failure is on its [`Response`].
+    pub fn last_error(&self) -> Option<Arc<str>> {
         self.state().last_error.clone()
     }
 }

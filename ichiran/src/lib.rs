@@ -23,6 +23,11 @@ use tracing::{Instrument, Level};
 
 use crate::server::IchiranPool;
 
+/// `CREATE_NO_WINDOW`: the console programs spawned here (ichiran-cli,
+/// postgres, pg_ctl) would otherwise each open a console window when the host
+/// application has none.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// Suggested default pool size: cap at 8 to avoid spinning up more
 /// resident `ichiran-cli` workers than there's parallel benefit for
 /// (a single parse fans out at most ~20 calls but the longest call

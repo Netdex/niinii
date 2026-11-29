@@ -105,7 +105,7 @@ impl GlossView {
             }
         }
         if !enable_tl {
-            ui.set_item_tooltip("Text does not require translation");
+            ui.set_item_tooltip("Nothing to translate");
         }
         action
     }
