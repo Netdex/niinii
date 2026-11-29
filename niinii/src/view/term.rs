@@ -157,6 +157,7 @@ impl<'a> TermView<'a> {
                 if let Some(_table) = ui.begin_table_with_flags("compound", 1, TableFlags::BORDERS)
                 {
                     for component in compound.components() {
+                        ui.table_next_row_with_flags(TableRowFlags::HEADERS, 0.0);
                         ui.table_next_column();
                         ui.table_header(component.reading());
                         ui.table_next_row();
