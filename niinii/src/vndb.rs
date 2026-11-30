@@ -523,106 +523,82 @@ fn build_prompt(summary: &VnSummary, characters: &[Character]) -> String {
     out
 }
 
-/// Strip VNDB BBCode markup from a description and drop the contents of any
-/// [spoiler]...[/spoiler] regions. We don't want spoilers leaking into the
-/// translator, and the markup is dead weight either way.
+/// A description's text without VNDB's markup or its spoilers. Brackets that
+/// are not markup, such as a closing "[From Wikipedia]", are kept.
 pub fn clean_description(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        // [spoiler] ... [/spoiler] -- drop entirely (case-insensitive).
-        if let Some(end) = match_tag_close(bytes, i, b"spoiler") {
-            if let Some(close_start) = find_close_tag(s, end, "spoiler") {
-                if let Some(after) = match_tag_close(bytes, close_start, b"/spoiler") {
-                    i = after;
-                    continue;
-                }
-            }
-            // No matching close tag -- drop the rest of the string.
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let at = &rest[open..];
+        let Some(close) = at.find(']') else {
+            rest = at;
             break;
-        }
-        // [url=...]text[/url] -- keep just the visible text.
-        if let Some(after_open) = match_url_open(bytes, i) {
-            if let Some(close_start) = find_close_tag(s, after_open, "url") {
-                out.push_str(&s[after_open..close_start]);
-                if let Some(after_close) = match_tag_close(bytes, close_start, b"/url") {
-                    i = after_close;
-                    continue;
-                }
+        };
+        let tag = at[1..close].to_ascii_lowercase();
+        let after = &at[close + 1..];
+        rest = match tag.as_str() {
+            "b" | "/b" | "i" | "/i" | "u" | "/u" | "s" | "/s" | "quote" | "/quote" | "code"
+            | "/code" | "/url" => after,
+            _ if tag.starts_with("url=") => after,
+            "spoiler" => split_at_close(after, "[/spoiler]").map_or("", |(_, rest)| rest),
+            "raw" => {
+                let (raw, rest) = split_at_close(after, "[/raw]").unwrap_or((after, ""));
+                out.push_str(raw);
+                rest
             }
-        }
-        // Any other [tag] or [/tag] -- strip just the bracketed token.
-        if bytes[i] == b'[' {
-            if let Some(end) = s[i..].find(']') {
-                i += end + 1;
-                continue;
+            _ => {
+                out.push('[');
+                &at[1..]
             }
-        }
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        };
     }
-    // Collapse runs of blank lines.
+    out.push_str(rest);
+
+    // At most one blank line in a row.
     let mut result = String::with_capacity(out.len());
-    let mut blanks = 0;
+    let mut blank = false;
     for line in out.lines() {
-        if line.trim().is_empty() {
-            blanks += 1;
-            if blanks <= 1 {
-                result.push('\n');
-            }
-        } else {
-            blanks = 0;
+        let is_blank = line.trim().is_empty();
+        if !(is_blank && blank) {
             result.push_str(line);
             result.push('\n');
         }
+        blank = is_blank;
     }
     result.trim().to_string()
 }
 
-/// If the bytes starting at `i` form `[<tag>]` (case-insensitive), return
-/// the index just past the closing `]`.
-fn match_tag_close(bytes: &[u8], i: usize, tag: &[u8]) -> Option<usize> {
-    if bytes.get(i)? != &b'[' {
-        return None;
-    }
-    let inner = bytes.get(i + 1..i + 1 + tag.len())?;
-    if !inner.eq_ignore_ascii_case(tag) {
-        return None;
-    }
-    let after = i + 1 + tag.len();
-    if bytes.get(after)? == &b']' {
-        Some(after + 1)
-    } else {
-        None
-    }
+/// `s` split around the first `tag`, matched ignoring ASCII case.
+fn split_at_close<'a>(s: &'a str, tag: &str) -> Option<(&'a str, &'a str)> {
+    let at = s.to_ascii_lowercase().find(tag)?;
+    Some((&s[..at], &s[at + tag.len()..]))
 }
 
-/// `[url=...]` -- return the index just past the closing `]`.
-fn match_url_open(bytes: &[u8], i: usize) -> Option<usize> {
-    if bytes.get(i)? != &b'[' {
-        return None;
-    }
-    let inner = bytes.get(i + 1..i + 5)?;
-    if !inner.eq_ignore_ascii_case(b"url=") {
-        return None;
-    }
-    let rest = &bytes[i + 5..];
-    let end = rest.iter().position(|&b| b == b']')?;
-    Some(i + 5 + end + 1)
-}
+#[cfg(test)]
+mod tests {
+    use super::clean_description;
 
-/// Find the byte offset of `[/<tag>]` (case-insensitive) starting at `from`.
-fn find_close_tag(s: &str, from: usize, tag: &str) -> Option<usize> {
-    let needle = format!("[/{}", tag);
-    let lower = s[from..].to_ascii_lowercase();
-    let pos = lower.find(&needle.to_ascii_lowercase())?;
-    let abs = from + pos;
-    let after = abs + needle.len();
-    if s.as_bytes().get(after)? == &b']' {
-        Some(abs)
-    } else {
-        None
+    #[test]
+    fn keeps_text_and_drops_markup() {
+        let cases = [
+            (
+                "A [b]bold[/b] and [I]italic[/I] tale.",
+                "A bold and italic tale.",
+            ),
+            (
+                "Story.\n\n[From [url=https://en.wikipedia.org/wiki/X]Wikipedia[/url]]",
+                "Story.\n\n[From Wikipedia]",
+            ),
+            ("Story.\n\n[From ErogeShop]", "Story.\n\n[From ErogeShop]"),
+            ("Before [spoiler]twist[/SPOILER] after", "Before  after"),
+            ("Cut [spoiler]to the end", "Cut"),
+            ("[raw][b]as is[/b][/raw]", "[b]as is[/b]"),
+            ("Ends [unclosed", "Ends [unclosed"),
+            ("One\n\n\n\nTwo", "One\n\nTwo"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(clean_description(input), expected, "{input:?}");
+        }
     }
 }
