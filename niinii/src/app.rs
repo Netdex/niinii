@@ -387,10 +387,14 @@ impl App {
             self.settings.window.transparent || no_inputs,
         );
         flags.set(WindowFlags::NO_INPUTS, no_inputs);
-        // The height follows the content; only the width is set by hand.
+        // The height follows the content, down to `min`; only the width is
+        // set by hand.
         let min = TextSize::new(36.0, 5.0).px(ui);
         let fit = content_height(ui, "niinii");
-        let (min_height, max_height) = fit.map_or((0.0, f32::MAX), |fit| (fit.height, fit.height));
+        let (min_height, max_height) = fit.map_or((min[1], f32::MAX), |fit| {
+            let height = fit.height.max(min[1]);
+            (height, height)
+        });
         flags.set(WindowFlags::NO_SCROLLBAR, fit.is_some_and(|fit| fit.fits));
         // The app's one taskbar entry.
         ui.set_next_window_class(
