@@ -9,6 +9,7 @@ mod native;
 mod render;
 mod snap;
 mod style;
+mod textures;
 mod transitions;
 
 use std::{path::PathBuf, sync::Arc};
@@ -33,6 +34,8 @@ use native::NativeWindows;
 use render::Renderer;
 pub use style::capture_theme;
 use style::StyleScale;
+pub use textures::Rgba;
+use textures::Textures;
 use transitions::NoTransitions;
 
 pub type Error = Box<dyn std::error::Error>;
@@ -132,6 +135,7 @@ struct Gui {
     adapter: Arc<str>,
     /// Declared by the previous frame.
     text_scale: f32,
+    textures: Textures,
     // Dropped last: the platform and renderer hold state registered with it.
     imgui: Context,
 }
@@ -203,6 +207,7 @@ impl Gui {
             style,
             adapter,
             text_scale: 1.0,
+            textures: Textures::default(),
             imgui,
         })
     }
@@ -226,7 +231,11 @@ impl Gui {
         self.imgui.style_mut().set_font_scale_main(self.text_scale);
         self.style
             .update(&mut self.imgui, self.dpi * self.text_scale);
-        let mut declared = Frame::new(self.style.applied(), Arc::clone(&self.adapter));
+        let mut declared = Frame::new(
+            self.style.applied(),
+            Arc::clone(&self.adapter),
+            std::mem::take(&mut self.textures),
+        );
         let frame = self.imgui.begin_frame();
         snap::windows(frame.ui(), px(frame.ui(), 16.0));
         build(frame.ui(), &mut declared);
@@ -242,6 +251,8 @@ impl Gui {
         }
 
         self.renderer.render(event_loop, &self.platform, frame)?;
+        self.textures = declared.take_textures();
+        self.textures.sync(&mut self.imgui)?;
         // After the viewport update, so windows created this frame are covered.
         self.native.reconcile(&self.platform, &declared)?;
         Ok(!declared.exit_requested())

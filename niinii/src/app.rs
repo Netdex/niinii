@@ -466,7 +466,7 @@ impl App {
             &mut self.settings,
         );
         self.vndb_view
-            .show(&mut panels.vndb, ui, &mut self.settings);
+            .show(&mut panels.vndb, ui, frame, &mut self.settings);
         help::show(&mut panels.help, ui, frame.adapter());
         self.debug.show(ui);
 

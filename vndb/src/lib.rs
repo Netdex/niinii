@@ -10,6 +10,9 @@ use thiserror::Error;
 
 const DEFAULT_BASE: &str = "https://api.vndb.org/kana";
 
+/// The fields of `VnSummary`.
+const VN_FIELDS: &str = "title,alttitle,released,length,rating,votecount,description,developers.name,platforms,image.thumbnail";
+
 #[derive(Error, Debug)]
 pub enum Error {
     #[error(transparent)]
@@ -62,7 +65,7 @@ impl Client {
     pub async fn vn_by_id(&self, vn_id: &str) -> Result<Option<VnSummary>, Error> {
         let body = serde_json::json!({
             "filters": ["id", "=", vn_id],
-            "fields": "title,alttitle",
+            "fields": VN_FIELDS,
             "results": 1,
         });
         let resp: Page<VnSummary> = self.post("/vn", &body).await?;
@@ -100,7 +103,7 @@ impl Client {
             }
         };
         let mut body = serde_json::json!({
-            "fields": "title,alttitle,released,length,rating,votecount,description,developers.name,platforms",
+            "fields": VN_FIELDS,
             "results": 25,
             "sort": params.sort.api_str(),
             "reverse": params.reverse,
@@ -110,6 +113,20 @@ impl Client {
         }
         let resp: Page<VnSummary> = self.post("/vn", &body).await?;
         Ok(resp.results)
+    }
+
+    /// The bytes at `url`, such as an image's.
+    pub async fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
+        let resp = self.http.get(url).send().await?;
+        let status = resp.status();
+        let bytes = resp.bytes().await?;
+        if !status.is_success() {
+            return Err(Error::Http {
+                status: status.as_u16(),
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+        Ok(bytes.into())
     }
 
     /// Fetch all characters appearing in the given VN, paginating until done.
@@ -171,6 +188,14 @@ pub struct VnSummary {
     pub developers: Vec<NameRef>,
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// The cover.
+    #[serde(default)]
+    pub image: Option<Image>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Image {
+    pub thumbnail: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

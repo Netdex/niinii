@@ -13,15 +13,16 @@ use dear_imgui_test_engine::{
 };
 
 use niinii::{
-    gui::content_height,
+    gui::{content_height, Frame},
     settings::Settings,
     view::{
         help,
         panel::{Panel, Sizing, TextSize},
         settings as settings_view,
         shortcuts::Action,
-        transcript,
+        transcript, vndb as vndb_view,
     },
+    vndb::{VnSummary, VndbState},
 };
 
 /// Exercises the vendored reflect patches: a column layout, inline optional
@@ -52,6 +53,15 @@ struct Harness {
     shown: Vec<usize>,
     /// Furthest the line list's table has scrolled.
     lines_scroll: f32,
+    vns: VndbState,
+    /// Never registers textures, so covers stay boxes.
+    vn_frame: Frame,
+    /// Every search result clicked, in order.
+    vns_clicked: Vec<String>,
+    /// Widest tooltip shown over the search results.
+    vn_tooltip_width: f32,
+    /// Search result columns whose content ran past their edge last frame.
+    vn_clipped: Vec<usize>,
 }
 
 impl Harness {
@@ -68,6 +78,14 @@ impl Harness {
                 .collect(),
             shown: Vec::new(),
             lines_scroll: 0.0,
+            vns: VndbState {
+                search_results: (1..=4).map(vn).collect(),
+                ..Default::default()
+            },
+            vn_frame: Frame::default(),
+            vns_clicked: Vec::new(),
+            vn_tooltip_width: 0.0,
+            vn_clipped: Vec::new(),
         }
     }
 
@@ -102,7 +120,67 @@ impl Harness {
                 }
             });
         self.lines_scroll = self.lines_scroll.max(table_scroll("transcript"));
+        ui.window("Results")
+            .position([0.0, 400.0], Condition::Always)
+            // Two columns, narrow enough that titles wrap.
+            .size([700.0, 240.0], Condition::Always)
+            .build(|| {
+                // Wider glyphs than the default font, like niinii's.
+                let clicked = ui.with_font_and_size(None, 20.0, || {
+                    vndb_view::results_grid(ui, &mut self.vn_frame, &self.vns)
+                        .map(|vn| vn.id.clone())
+                });
+                self.vns_clicked.extend(clicked);
+                self.vn_clipped = clipped_columns(c"results");
+            });
+        if let Some(width) = tooltip_width() {
+            self.vn_tooltip_width = self.vn_tooltip_width.max(width);
+        }
     }
+}
+
+/// A search result with long fields, as VNDB returns them.
+fn vn(n: usize) -> VnSummary {
+    serde_json::from_value(serde_json::json!({
+        "id": format!("v{n}"),
+        "title": format!("A rather long visual novel title, number {n}"),
+        "alttitle": format!("Original title {n}"),
+        "released": "2009-10-15",
+        "length": 4,
+        "rating": 89.5,
+        "votecount": 12345,
+        "description": "A description long enough to wrap over several lines of a tooltip,             which is as wide as its wrap width rather than as its title.",
+        "developers": [{ "name": "Some Developer" }, { "name": "Another Developer" }],
+        "platforms": ["win", "lin", "mac", "ps3", "ps4", "psv", "swi"],
+    }))
+    .expect("a VnSummary")
+}
+
+/// Columns of the current window's table `id` whose content ran past their
+/// edge.
+fn clipped_columns(id: &std::ffi::CStr) -> Vec<usize> {
+    // SAFETY: reads of table state during a frame, on the UI thread.
+    unsafe {
+        let Some(table) = sys::igTableFindByID(sys::igGetID_Str(id.as_ptr())).as_ref() else {
+            return Vec::new();
+        };
+        let columns = table.Columns;
+        let count = columns.DataEnd.offset_from(columns.Data) as usize;
+        std::slice::from_raw_parts(columns.Data, count)
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| column.ContentMaxXUnfrozen > column.WorkMaxX + 0.5)
+            .map(|(index, _)| index)
+            .collect()
+    }
+}
+
+/// Width of the tooltip being shown, if any.
+fn tooltip_width() -> Option<f32> {
+    let name = CString::new("##Tooltip_00").ok()?;
+    // SAFETY: a read of window state during a frame, on the UI thread.
+    let window = unsafe { sys::igFindWindowByName(name.as_ptr()).as_ref()? };
+    window.Active.then_some(window.Size.x)
 }
 
 /// Windows opened at their minimum width, to check their content fits it.
@@ -235,6 +313,17 @@ fn register(engine: &mut TestEngine) -> TestEngineResult<()> {
         t.yield_frames(once()?)?;
         t.mouse_wheel(0.0, -1.0)
     })?;
+    engine.add_script_test("vndb", "a click on a card picks it", |t| {
+        t.set_ref("Results")?;
+        t.mouse_move("**/##v2")?;
+        t.yield_frames(ScriptCount::new(2)?)?;
+        t.mouse_click(MouseButton::Left)
+    })?;
+    engine.add_script_test("vndb", "hovering a card shows its details", |t| {
+        t.set_ref("Results")?;
+        t.mouse_move("**/##v1")?;
+        t.yield_frames(ScriptCount::new(30)?)
+    })?;
     Ok(())
 }
 
@@ -245,6 +334,10 @@ fn headless_context() -> Context {
     context
         .set_ini_filename(None::<std::path::PathBuf>)
         .expect("disable imgui.ini");
+    // As niinii: tooltips show at once.
+    context
+        .style_mut()
+        .set_hover_flags_for_tooltip_mouse(dear_imgui_rs::TooltipHoveredFlags::ALLOW_WHEN_DISABLED);
     context
 }
 
@@ -293,6 +386,18 @@ fn ui() {
     assert!(picked.is_some_and(|idx| idx > 20), "picked {picked:?}");
     let picked = picked.unwrap();
     assert_eq!(harness.shown, vec![picked, picked - 1, picked]);
+    assert!(
+        harness.vns_clicked == ["v2"] && harness.vn_tooltip_width > 380.0,
+        "clicked {:?}, tooltip {} wide",
+        harness.vns_clicked,
+        harness.vn_tooltip_width
+    );
+    // Card text wraps within its column.
+    assert!(
+        harness.vn_clipped.is_empty(),
+        "clipped columns {:?}",
+        harness.vn_clipped
+    );
     // At its minimum width, no window's content runs past its right edge.
     // In a context of its own, as these windows share titles with the scenarios'.
     drop(engine);

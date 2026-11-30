@@ -1,10 +1,13 @@
 use std::{collections::HashSet, sync::Arc};
 
-use dear_imgui_rs::{Id, Theme, Ui};
+use dear_imgui_rs::{Id, ManagedTextureId, Theme, Ui};
+
+use super::textures::{Rgba, Textures};
 
 /// What the UI declares about its native windows for one frame. Nothing
 /// carries over: each frame states the full policy, and the gui brings the
-/// native windows in line with it afterwards.
+/// native windows in line with it afterwards. Textures are the exception, as
+/// they outlive frames.
 pub struct Frame {
     style_scale: f32,
     adapter: Arc<str>,
@@ -13,10 +16,11 @@ pub struct Frame {
     on_top: bool,
     passthrough: HashSet<Id>,
     exit: bool,
+    textures: Textures,
 }
 
 impl Frame {
-    pub(super) fn new(style_scale: f32, adapter: Arc<str>) -> Self {
+    pub(super) fn new(style_scale: f32, adapter: Arc<str>, textures: Textures) -> Self {
         Self {
             style_scale,
             saved_theme: None,
@@ -25,9 +29,20 @@ impl Frame {
             on_top: false,
             passthrough: HashSet::new(),
             exit: false,
+            textures,
         }
     }
+}
 
+/// A frame outside the gui, as in headless tests: its textures are never
+/// registered, so `texture` stays `None`.
+impl Default for Frame {
+    fn default() -> Self {
+        Self::new(1.0, Arc::from(""), Textures::default())
+    }
+}
+
+impl Frame {
     /// Scale of the monitor the style was sized for at startup.
     pub fn style_scale(&self) -> f32 {
         self.style_scale
@@ -63,6 +78,16 @@ impl Frame {
 
     pub fn exit(&mut self) {
         self.exit = true;
+    }
+
+    /// A texture of `image` to draw, kept while `image` is. `None` the first
+    /// frame it is asked for.
+    pub fn texture(&mut self, image: &Arc<Rgba>) -> Option<ManagedTextureId> {
+        self.textures.get(image)
+    }
+
+    pub(super) fn take_textures(&mut self) -> Textures {
+        std::mem::take(&mut self.textures)
     }
 
     pub(super) fn take_saved_theme(&mut self) -> Option<Option<Theme>> {

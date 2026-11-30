@@ -20,6 +20,7 @@
 //! crashed mid-injection).
 
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     sync::{Arc, Mutex},
 };
@@ -29,6 +30,8 @@ use ichiran::prelude::*;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 pub use vndb::{Character, SearchParams, SortKey, VnSummary};
+
+use crate::gui::Rgba;
 
 pub const VNDB_PROMPT_PREAMBLE: &str = "Use the following character list for names, genders and speakers. When the speaker needs to be inferred, try your best using the character information provided. If you are unsure of the speaker's gender, use neutral pronouns such as 'singular -they'.";
 
@@ -48,6 +51,21 @@ pub struct VndbState {
     pub loading_active: bool,
     pub active: Option<ActiveVn>,
     pub last_error: Option<Arc<str>>,
+    /// Covers of the search results and the active VN, by thumbnail URL.
+    pub covers: HashMap<String, Cover>,
+}
+
+impl VndbState {
+    pub fn cover(&self, vn: &VnSummary) -> Option<&Cover> {
+        self.covers.get(&vn.image.as_ref()?.thumbnail)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Cover {
+    Loading,
+    Ready(Arc<Rgba>),
+    Failed(Arc<str>),
 }
 
 #[derive(Clone)]
@@ -101,6 +119,58 @@ impl Inner {
         }
     }
 
+    /// Starts downloading the covers of `vns` not already held, and lets go
+    /// of those of VNs no longer shown.
+    fn fetch_covers(self: &Arc<Self>, vns: &[VnSummary]) {
+        let wanted = self.update(|s| {
+            let shown: Vec<&str> = s
+                .search_results
+                .iter()
+                .chain(s.active.as_ref().map(|a| &a.summary))
+                .chain(vns)
+                .filter_map(|vn| Some(vn.image.as_ref()?.thumbnail.as_str()))
+                .collect();
+            s.covers.retain(|url, _| shown.contains(&url.as_str()));
+            let mut wanted = Vec::new();
+            for vn in vns {
+                if let Some(image) = &vn.image {
+                    if !s.covers.contains_key(&image.thumbnail) {
+                        s.covers.insert(image.thumbnail.clone(), Cover::Loading);
+                        wanted.push(image.thumbnail.clone());
+                    }
+                }
+            }
+            wanted
+        });
+        for url in wanted {
+            let inner = Arc::clone(self);
+            tokio::spawn(
+                async move {
+                    let cover = match inner.client.download(&url).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes))
+                            .await
+                            .unwrap_or_else(|err| Err(err.to_string())),
+                        Err(err) => Err(err.to_string()),
+                    };
+                    let cover = match cover {
+                        Ok(rgba) => Cover::Ready(Arc::new(rgba)),
+                        Err(err) => {
+                            tracing::warn!(%url, %err, "vndb cover failed");
+                            Cover::Failed(Arc::from(err))
+                        }
+                    };
+                    // Unless let go of while downloading.
+                    inner.update(|s| {
+                        if let Some(slot) = s.covers.get_mut(&url) {
+                            *slot = cover;
+                        }
+                    });
+                }
+                .instrument(tracing::Span::current()),
+            );
+        }
+    }
+
     fn spawn_inject(&self, chars: Vec<Character>) {
         let mut slot = self.inject.lock().unwrap();
         if let Some(prev) = slot.take() {
@@ -150,27 +220,36 @@ impl VndbHandle {
         tokio::spawn(
             async move {
                 let result = inner.client.search_vn(&params).await;
-                inner.update(|s| match result {
+                let landed = inner.update(|s| match result {
                     // Drop the response if the user has typed something
                     // else since this fetch was issued.
                     Ok(results) if s.search_query == query => {
-                        s.search_results = results;
+                        s.search_results = results.clone();
                         s.searching = false;
+                        Some(results)
                     }
-                    Ok(_) => {}
+                    Ok(_) => None,
                     Err(err) if s.search_query == query => {
                         tracing::error!(?err, "vndb search failed");
                         s.searching = false;
                         s.last_error = Some(Arc::from(err.to_string()));
+                        None
                     }
-                    Err(err) => tracing::debug!(?err, "vndb search (superseded)"),
+                    Err(err) => {
+                        tracing::debug!(?err, "vndb search (superseded)");
+                        None
+                    }
                 });
+                if let Some(results) = landed {
+                    inner.fetch_covers(&results);
+                }
             }
             .instrument(tracing::Span::current()),
         );
     }
 
     pub fn set_active(&self, summary: VnSummary) {
+        self.inner.fetch_covers(std::slice::from_ref(&summary));
         self.inner.update(|s| {
             s.loading_active = true;
             s.active = Some(ActiveVn {
@@ -228,6 +307,7 @@ impl VndbHandle {
                 if !active_id_is(&inner.state.load(), &id) {
                     return;
                 }
+                inner.fetch_covers(std::slice::from_ref(&summary));
                 load_characters(inner, summary).await;
             }
             .instrument(tracing::Span::current()),
@@ -307,7 +387,19 @@ fn placeholder_summary(id: &str) -> VnSummary {
         description: None,
         developers: Vec::new(),
         platforms: Vec::new(),
+        image: None,
     }
+}
+
+fn decode(bytes: &[u8]) -> Result<Rgba, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|err| err.to_string())?
+        .into_rgba8();
+    Ok(Rgba {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+    })
 }
 
 /// Replace the set of injected character entries in the ichiran DB
