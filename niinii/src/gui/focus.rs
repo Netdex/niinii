@@ -1,5 +1,6 @@
-//! Clicking a niinii window takes the focus from the game. It is given back as
-//! soon as niinii no longer wants input.
+//! Clicking a niinii window takes the focus from the game. While niinii is kept
+//! on top, the focus is given back as soon as niinii no longer wants input;
+//! otherwise giving it back would raise the game over niinii's windows.
 
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -15,14 +16,14 @@ pub(super) struct ReturnFocus {
 
 impl ReturnFocus {
     /// Gives the focus back to that window if one of niinii's has it and
-    /// `wants_input` is false.
-    pub(super) fn update(&mut self, wants_input: bool) {
+    /// `wants_input` is false and niinii is kept `on_top`.
+    pub(super) fn update(&mut self, wants_input: bool, on_top: bool) {
         let (hwnd, ours) = foreground();
         if !ours {
             if !hwnd.is_null() {
                 self.window = Some(hwnd as isize);
             }
-        } else if let (Some(window), false) = (self.window, wants_input) {
+        } else if let (Some(window), false, true) = (self.window, wants_input, on_top) {
             // SAFETY: a stale handle makes the call fail, nothing more.
             unsafe { SetForegroundWindow(window as HWND) };
         }

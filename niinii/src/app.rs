@@ -2,7 +2,7 @@ use dear_imgui_reflect::ReflectSession;
 use dear_imgui_rs::*;
 
 use crate::{
-    gui::{px, px2, Frame},
+    gui::{content_height, px, px2, Frame},
     history::{History, HistoryEvent},
     settings::{RubyTextType, Settings},
     support::{platform::ScrollLockSync, regex::CachedRegex},
@@ -387,6 +387,15 @@ impl App {
             self.settings.window.transparent || no_inputs,
         );
         flags.set(WindowFlags::NO_INPUTS, no_inputs);
+        // The height follows the content, down to `min`; only the width is
+        // set by hand.
+        let min = TextSize::new(36.0, 5.0).px(ui);
+        let fit = content_height(ui, "niinii");
+        let (min_height, max_height) = fit.map_or((min[1], f32::MAX), |fit| {
+            let height = fit.height.max(min[1]);
+            (height, height)
+        });
+        flags.set(WindowFlags::NO_SCROLLBAR, fit.is_some_and(|fit| fit.fits));
         // The app's one taskbar entry.
         ui.set_next_window_class(
             &WindowClass::default()
@@ -395,7 +404,7 @@ impl App {
         let mut open = true;
         let mut exit = false;
         ui.window("niinii")
-            .size_constraints(TextSize::new(36.0, 5.0).px(ui), [f32::MAX, f32::MAX])
+            .size_constraints([min[0], min_height], [f32::MAX, max_height])
             .opened(&mut open)
             .flags(flags)
             .build(|| {
@@ -457,7 +466,7 @@ impl App {
             &mut self.settings,
         );
         self.vndb_view
-            .show(&mut panels.vndb, ui, &mut self.settings);
+            .show(&mut panels.vndb, ui, frame, &mut self.settings);
         help::show(&mut panels.help, ui, frame.adapter());
         self.debug.show(ui);
 

@@ -118,6 +118,7 @@ mod tests {
 
     #[test]
     fn rescales_from_the_theme() {
+        let _lock = crate::gui::test_context_lock();
         let mut imgui = Context::create();
         imgui
             .set_ini_filename(None::<std::path::PathBuf>)

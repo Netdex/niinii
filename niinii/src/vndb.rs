@@ -20,6 +20,7 @@
 //! crashed mid-injection).
 
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     sync::{Arc, Mutex},
 };
@@ -29,6 +30,8 @@ use ichiran::prelude::*;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 pub use vndb::{Character, SearchParams, SortKey, VnSummary};
+
+use crate::gui::Rgba;
 
 pub const VNDB_PROMPT_PREAMBLE: &str = "Use the following character list for names, genders and speakers. When the speaker needs to be inferred, try your best using the character information provided. If you are unsure of the speaker's gender, use neutral pronouns such as 'singular -they'.";
 
@@ -48,6 +51,26 @@ pub struct VndbState {
     pub loading_active: bool,
     pub active: Option<ActiveVn>,
     pub last_error: Option<Arc<str>>,
+    /// Covers of the search results and the active VN, by URL: thumbnails,
+    /// and full size once previewed.
+    pub covers: HashMap<String, Cover>,
+}
+
+impl VndbState {
+    pub fn cover(&self, vn: &VnSummary) -> Option<&Cover> {
+        self.covers.get(&vn.image.as_ref()?.thumbnail)
+    }
+
+    pub fn full_cover(&self, vn: &VnSummary) -> Option<&Cover> {
+        self.covers.get(&vn.image.as_ref()?.url)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Cover {
+    Loading,
+    Ready(Arc<Rgba>),
+    Failed(Arc<str>),
 }
 
 #[derive(Clone)]
@@ -101,6 +124,57 @@ impl Inner {
         }
     }
 
+    /// Starts downloading the covers at `urls` not already held, and lets go
+    /// of those of VNs no longer shown.
+    fn fetch_covers(self: &Arc<Self>, urls: Vec<String>) {
+        let wanted = self.update(|s| {
+            let shown: Vec<&str> = s
+                .search_results
+                .iter()
+                .chain(s.active.as_ref().map(|a| &a.summary))
+                .filter_map(|vn| vn.image.as_ref())
+                .flat_map(|image| [image.thumbnail.as_str(), image.url.as_str()])
+                .chain(urls.iter().map(String::as_str))
+                .collect();
+            s.covers.retain(|url, _| shown.contains(&url.as_str()));
+            let mut wanted = Vec::new();
+            for url in &urls {
+                if !s.covers.contains_key(url) {
+                    s.covers.insert(url.clone(), Cover::Loading);
+                    wanted.push(url.clone());
+                }
+            }
+            wanted
+        });
+        for url in wanted {
+            let inner = Arc::clone(self);
+            tokio::spawn(
+                async move {
+                    let cover = match inner.client.download(&url).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes))
+                            .await
+                            .unwrap_or_else(|err| Err(err.to_string())),
+                        Err(err) => Err(err.to_string()),
+                    };
+                    let cover = match cover {
+                        Ok(rgba) => Cover::Ready(Arc::new(rgba)),
+                        Err(err) => {
+                            tracing::warn!(%url, %err, "vndb cover failed");
+                            Cover::Failed(Arc::from(err))
+                        }
+                    };
+                    // Unless let go of while downloading.
+                    inner.update(|s| {
+                        if let Some(slot) = s.covers.get_mut(&url) {
+                            *slot = cover;
+                        }
+                    });
+                }
+                .instrument(tracing::Span::current()),
+            );
+        }
+    }
+
     fn spawn_inject(&self, chars: Vec<Character>) {
         let mut slot = self.inject.lock().unwrap();
         if let Some(prev) = slot.take() {
@@ -150,27 +224,37 @@ impl VndbHandle {
         tokio::spawn(
             async move {
                 let result = inner.client.search_vn(&params).await;
-                inner.update(|s| match result {
+                let landed = inner.update(|s| match result {
                     // Drop the response if the user has typed something
                     // else since this fetch was issued.
                     Ok(results) if s.search_query == query => {
-                        s.search_results = results;
+                        s.search_results = results.clone();
                         s.searching = false;
+                        Some(results)
                     }
-                    Ok(_) => {}
+                    Ok(_) => None,
                     Err(err) if s.search_query == query => {
                         tracing::error!(?err, "vndb search failed");
                         s.searching = false;
                         s.last_error = Some(Arc::from(err.to_string()));
+                        None
                     }
-                    Err(err) => tracing::debug!(?err, "vndb search (superseded)"),
+                    Err(err) => {
+                        tracing::debug!(?err, "vndb search (superseded)");
+                        None
+                    }
                 });
+                if let Some(results) = landed {
+                    inner.fetch_covers(thumbnails(&results));
+                }
             }
             .instrument(tracing::Span::current()),
         );
     }
 
     pub fn set_active(&self, summary: VnSummary) {
+        self.inner
+            .fetch_covers(thumbnails(std::slice::from_ref(&summary)));
         self.inner.update(|s| {
             s.loading_active = true;
             s.active = Some(ActiveVn {
@@ -228,10 +312,19 @@ impl VndbHandle {
                 if !active_id_is(&inner.state.load(), &id) {
                     return;
                 }
+                inner.fetch_covers(thumbnails(std::slice::from_ref(&summary)));
                 load_characters(inner, summary).await;
             }
             .instrument(tracing::Span::current()),
         );
+    }
+
+    /// Starts downloading `vn`'s full-size cover, unless already held.
+    pub fn preview(&self, vn: &VnSummary) {
+        let Some(image) = &vn.image else { return };
+        if !self.inner.state.load().covers.contains_key(&image.url) {
+            self.inner.fetch_covers(vec![image.url.clone()]);
+        }
     }
 
     pub fn clear_active(&self) {
@@ -288,6 +381,12 @@ async fn load_characters(inner: Arc<Inner>, summary: VnSummary) {
     }
 }
 
+fn thumbnails(vns: &[VnSummary]) -> Vec<String> {
+    vns.iter()
+        .filter_map(|vn| Some(vn.image.as_ref()?.thumbnail.clone()))
+        .collect()
+}
+
 fn active_id_is(state: &VndbState, id: &str) -> bool {
     state.active.as_ref().map(|a| a.summary.id.as_str()) == Some(id)
 }
@@ -307,7 +406,19 @@ fn placeholder_summary(id: &str) -> VnSummary {
         description: None,
         developers: Vec::new(),
         platforms: Vec::new(),
+        image: None,
     }
+}
+
+fn decode(bytes: &[u8]) -> Result<Rgba, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|err| err.to_string())?
+        .into_rgba8();
+    Ok(Rgba {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+    })
 }
 
 /// Replace the set of injected character entries in the ichiran DB
@@ -523,106 +634,82 @@ fn build_prompt(summary: &VnSummary, characters: &[Character]) -> String {
     out
 }
 
-/// Strip VNDB BBCode markup from a description and drop the contents of any
-/// [spoiler]...[/spoiler] regions. We don't want spoilers leaking into the
-/// translator, and the markup is dead weight either way.
+/// A description's text without VNDB's markup or its spoilers. Brackets that
+/// are not markup, such as a closing "[From Wikipedia]", are kept.
 pub fn clean_description(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        // [spoiler] ... [/spoiler] -- drop entirely (case-insensitive).
-        if let Some(end) = match_tag_close(bytes, i, b"spoiler") {
-            if let Some(close_start) = find_close_tag(s, end, "spoiler") {
-                if let Some(after) = match_tag_close(bytes, close_start, b"/spoiler") {
-                    i = after;
-                    continue;
-                }
-            }
-            // No matching close tag -- drop the rest of the string.
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let at = &rest[open..];
+        let Some(close) = at.find(']') else {
+            rest = at;
             break;
-        }
-        // [url=...]text[/url] -- keep just the visible text.
-        if let Some(after_open) = match_url_open(bytes, i) {
-            if let Some(close_start) = find_close_tag(s, after_open, "url") {
-                out.push_str(&s[after_open..close_start]);
-                if let Some(after_close) = match_tag_close(bytes, close_start, b"/url") {
-                    i = after_close;
-                    continue;
-                }
+        };
+        let tag = at[1..close].to_ascii_lowercase();
+        let after = &at[close + 1..];
+        rest = match tag.as_str() {
+            "b" | "/b" | "i" | "/i" | "u" | "/u" | "s" | "/s" | "quote" | "/quote" | "code"
+            | "/code" | "/url" => after,
+            _ if tag.starts_with("url=") => after,
+            "spoiler" => split_at_close(after, "[/spoiler]").map_or("", |(_, rest)| rest),
+            "raw" => {
+                let (raw, rest) = split_at_close(after, "[/raw]").unwrap_or((after, ""));
+                out.push_str(raw);
+                rest
             }
-        }
-        // Any other [tag] or [/tag] -- strip just the bracketed token.
-        if bytes[i] == b'[' {
-            if let Some(end) = s[i..].find(']') {
-                i += end + 1;
-                continue;
+            _ => {
+                out.push('[');
+                &at[1..]
             }
-        }
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        };
     }
-    // Collapse runs of blank lines.
+    out.push_str(rest);
+
+    // At most one blank line in a row.
     let mut result = String::with_capacity(out.len());
-    let mut blanks = 0;
+    let mut blank = false;
     for line in out.lines() {
-        if line.trim().is_empty() {
-            blanks += 1;
-            if blanks <= 1 {
-                result.push('\n');
-            }
-        } else {
-            blanks = 0;
+        let is_blank = line.trim().is_empty();
+        if !(is_blank && blank) {
             result.push_str(line);
             result.push('\n');
         }
+        blank = is_blank;
     }
     result.trim().to_string()
 }
 
-/// If the bytes starting at `i` form `[<tag>]` (case-insensitive), return
-/// the index just past the closing `]`.
-fn match_tag_close(bytes: &[u8], i: usize, tag: &[u8]) -> Option<usize> {
-    if bytes.get(i)? != &b'[' {
-        return None;
-    }
-    let inner = bytes.get(i + 1..i + 1 + tag.len())?;
-    if !inner.eq_ignore_ascii_case(tag) {
-        return None;
-    }
-    let after = i + 1 + tag.len();
-    if bytes.get(after)? == &b']' {
-        Some(after + 1)
-    } else {
-        None
-    }
+/// `s` split around the first `tag`, matched ignoring ASCII case.
+fn split_at_close<'a>(s: &'a str, tag: &str) -> Option<(&'a str, &'a str)> {
+    let at = s.to_ascii_lowercase().find(tag)?;
+    Some((&s[..at], &s[at + tag.len()..]))
 }
 
-/// `[url=...]` -- return the index just past the closing `]`.
-fn match_url_open(bytes: &[u8], i: usize) -> Option<usize> {
-    if bytes.get(i)? != &b'[' {
-        return None;
-    }
-    let inner = bytes.get(i + 1..i + 5)?;
-    if !inner.eq_ignore_ascii_case(b"url=") {
-        return None;
-    }
-    let rest = &bytes[i + 5..];
-    let end = rest.iter().position(|&b| b == b']')?;
-    Some(i + 5 + end + 1)
-}
+#[cfg(test)]
+mod tests {
+    use super::clean_description;
 
-/// Find the byte offset of `[/<tag>]` (case-insensitive) starting at `from`.
-fn find_close_tag(s: &str, from: usize, tag: &str) -> Option<usize> {
-    let needle = format!("[/{}", tag);
-    let lower = s[from..].to_ascii_lowercase();
-    let pos = lower.find(&needle.to_ascii_lowercase())?;
-    let abs = from + pos;
-    let after = abs + needle.len();
-    if s.as_bytes().get(after)? == &b']' {
-        Some(abs)
-    } else {
-        None
+    #[test]
+    fn keeps_text_and_drops_markup() {
+        let cases = [
+            (
+                "A [b]bold[/b] and [I]italic[/I] tale.",
+                "A bold and italic tale.",
+            ),
+            (
+                "Story.\n\n[From [url=https://en.wikipedia.org/wiki/X]Wikipedia[/url]]",
+                "Story.\n\n[From Wikipedia]",
+            ),
+            ("Story.\n\n[From ErogeShop]", "Story.\n\n[From ErogeShop]"),
+            ("Before [spoiler]twist[/SPOILER] after", "Before  after"),
+            ("Cut [spoiler]to the end", "Cut"),
+            ("[raw][b]as is[/b][/raw]", "[b]as is[/b]"),
+            ("Ends [unclosed", "Ends [unclosed"),
+            ("One\n\n\n\nTwo", "One\n\nTwo"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(clean_description(input), expected, "{input:?}");
+        }
     }
 }
