@@ -58,6 +58,8 @@ struct Harness {
     vn_frame: Frame,
     /// Every search result clicked, in order.
     vns_clicked: Vec<String>,
+    /// Every search result whose cover was shown larger.
+    vns_previewed: Vec<String>,
     /// Widest tooltip shown over the search results.
     vn_tooltip_width: f32,
     /// Search result columns whose content ran past their edge last frame.
@@ -84,6 +86,7 @@ impl Harness {
             },
             vn_frame: Frame::default(),
             vns_clicked: Vec::new(),
+            vns_previewed: Vec::new(),
             vn_tooltip_width: 0.0,
             vn_clipped: Vec::new(),
         }
@@ -126,11 +129,15 @@ impl Harness {
             .size([700.0, 240.0], Condition::Always)
             .build(|| {
                 // Wider glyphs than the default font, like niinii's.
-                let clicked = ui.with_font_and_size(None, 20.0, || {
-                    vndb_view::results_grid(ui, &mut self.vn_frame, &self.vns)
-                        .map(|vn| vn.id.clone())
+                let (clicked, previewed) = ui.with_font_and_size(None, 20.0, || {
+                    let grid = vndb_view::results_grid(ui, &mut self.vn_frame, &self.vns);
+                    let id = |vn: &VnSummary| vn.id.clone();
+                    (grid.clicked.map(id), grid.previewed.map(id))
                 });
                 self.vns_clicked.extend(clicked);
+                if previewed.is_some() && self.vns_previewed.last() != previewed.as_ref() {
+                    self.vns_previewed.extend(previewed);
+                }
                 self.vn_clipped = clipped_columns(c"results");
             });
         if let Some(width) = tooltip_width() {
@@ -324,6 +331,12 @@ fn register(engine: &mut TestEngine) -> TestEngineResult<()> {
         t.mouse_move("**/##v1")?;
         t.yield_frames(ScriptCount::new(30)?)
     })?;
+    engine.add_script_test("vndb", "hovering a cover shows it larger", |t| {
+        t.set_ref("Results")?;
+        // Inside the cover of the second card, in the right column.
+        t.mouse_move_to_pos(400.0, 460.0)?;
+        t.yield_frames(ScriptCount::new(2)?)
+    })?;
     Ok(())
 }
 
@@ -387,9 +400,12 @@ fn ui() {
     let picked = picked.unwrap();
     assert_eq!(harness.shown, vec![picked, picked - 1, picked]);
     assert!(
-        harness.vns_clicked == ["v2"] && harness.vn_tooltip_width > 380.0,
-        "clicked {:?}, tooltip {} wide",
+        harness.vns_clicked == ["v2"]
+            && harness.vns_previewed == ["v2"]
+            && harness.vn_tooltip_width > 380.0,
+        "clicked {:?}, previewed {:?}, tooltip {} wide",
         harness.vns_clicked,
+        harness.vns_previewed,
         harness.vn_tooltip_width
     );
     // Card text wraps within its column.

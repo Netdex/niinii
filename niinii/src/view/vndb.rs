@@ -160,7 +160,7 @@ impl VndbView {
                 ui.table_next_column();
                 // As a selected result is.
                 ui.table_set_row_bg0_color(ui.style_color(StyleColor::Header));
-                let height = card(ui, frame, vn, state.cover(vn), &card_lines(vn), || {
+                let drawn = card(ui, frame, vn, state.cover(vn), &card_lines(vn), || {
                     let id = &vn.id;
                     ui.text_link_open_url(id, format!("https://vndb.org/{id}"));
                     ui.same_line();
@@ -175,10 +175,14 @@ impl VndbView {
                         settings.vndb_active_id = None;
                     }
                 });
+                if drawn.cover_hovered && ui.is_window_hovered() {
+                    vndb.preview(vn);
+                    ui.tooltip(|| cover_preview(ui, frame, &state, vn));
+                }
                 ui.table_next_column();
                 // As tall as the card, scrolling the rest.
                 ui.child_window("description")
-                    .size([0.0, height])
+                    .size([0.0, drawn.height])
                     .build(ui, || {
                         let description = vn
                             .description
@@ -195,7 +199,11 @@ impl VndbView {
         }
 
         ui.separator_with_text("Results");
-        if let Some(vn) = results_grid(ui, frame, &state) {
+        let grid = results_grid(ui, frame, &state);
+        if let Some(vn) = grid.previewed {
+            vndb.preview(vn);
+        }
+        if let Some(vn) = grid.clicked {
             settings.vndb_active_id = Some(vn.id.clone());
             vndb.set_active(vn.clone());
         }
@@ -204,12 +212,20 @@ impl VndbView {
 
 /// Box a cover is fitted into, at 100% scale.
 const COVER: [f32; 2] = [100.0, 140.0];
+/// Box a hovered cover is shown larger in, at 100% scale.
+const PREVIEW: [f32; 2] = [360.0, 500.0];
 /// Narrowest card, at 100% scale.
 const CARD_WIDTH: f32 = 340.0;
 
-/// A card per search result, in as many columns as fit. Returns the result
-/// clicked.
-pub fn results_grid<'a>(ui: &Ui, frame: &mut Frame, state: &'a VndbState) -> Option<&'a VnSummary> {
+#[derive(Default)]
+pub struct Grid<'a> {
+    pub clicked: Option<&'a VnSummary>,
+    /// The result whose cover is shown larger.
+    pub previewed: Option<&'a VnSummary>,
+}
+
+/// A card per search result, in as many columns as fit.
+pub fn results_grid<'a>(ui: &Ui, frame: &mut Frame, state: &'a VndbState) -> Grid<'a> {
     let active = state.active.as_ref().map(|a| a.summary.id.as_str());
     let cover = px2(ui, COVER);
     let spacing = unsafe { ui.style() }.item_spacing();
@@ -219,8 +235,10 @@ pub fn results_grid<'a>(ui: &Ui, frame: &mut Frame, state: &'a VndbState) -> Opt
         .sizing_policy(TableSizingPolicy::StretchSame);
     // Rows read it as they begin, so it stays pushed until the table ends.
     let _padding = ui.push_style_var(StyleVar::CellPadding(px2(ui, [6.0, 6.0])));
-    let _t = ui.begin_table_with_flags("results", columns, flags)?;
-    let mut clicked = None;
+    let Some(_t) = ui.begin_table_with_flags("results", columns, flags) else {
+        return Grid::default();
+    };
+    let mut grid = Grid::default();
     for vn in &state.search_results {
         ui.table_next_column();
         let start = ui.cursor_screen_pos();
@@ -241,19 +259,46 @@ pub fn results_grid<'a>(ui: &Ui, frame: &mut Frame, state: &'a VndbState) -> Opt
             .size(size)
             .build()
         {
-            clicked = Some(vn);
+            grid.clicked = Some(vn);
         }
-        if ui.is_item_hovered_with_flags(ItemHoveredFlags::FOR_TOOLTIP) {
+        let tooltip = ui.is_item_hovered_with_flags(ItemHoveredFlags::FOR_TOOLTIP);
+        ui.set_cursor_screen_pos(start);
+        let drawn = card(ui, frame, vn, state.cover(vn), &lines, || {});
+        if tooltip && drawn.cover_hovered {
+            grid.previewed = Some(vn);
+            ui.tooltip(|| cover_preview(ui, frame, state, vn));
+        } else if tooltip {
             ui.tooltip(|| details_tooltip(ui, vn, state.cover(vn)));
         }
-        ui.set_cursor_screen_pos(start);
-        card(ui, frame, vn, state.cover(vn), &lines, || {});
     }
-    clicked
+    grid
+}
+
+/// `vn`'s cover, large: full size once downloaded, its thumbnail until then.
+fn cover_preview(ui: &Ui, frame: &mut Frame, state: &VndbState, vn: &VnSummary) {
+    let full = state.full_cover(vn);
+    let cover = match full {
+        Some(Cover::Ready(_)) => full,
+        _ => state.cover(vn),
+    };
+    let mut size = px2(ui, PREVIEW);
+    if let Some(Cover::Ready(rgba)) = cover {
+        let (w, h) = (rgba.width as f32, rgba.height as f32);
+        let scale = (size[0] / w).min(size[1] / h);
+        size = [w * scale, h * scale];
+    }
+    cover_box(ui, frame, cover, size);
+    if let Some(Cover::Failed(err)) = full {
+        error_note(ui, &format!("cover: {err}"));
+    }
+}
+
+struct Card {
+    height: f32,
+    cover_hovered: bool,
 }
 
 /// `vn`'s cover with `lines` wrapped beside it, then whatever `below` draws.
-/// Returns its height.
 fn card(
     ui: &Ui,
     frame: &mut Frame,
@@ -261,10 +306,11 @@ fn card(
     cover: Option<&Cover>,
     lines: &[(String, bool)],
     below: impl FnOnce(),
-) -> f32 {
+) -> Card {
     let _id = ui.push_id(&vn.id);
     let top = ui.cursor_screen_pos()[1];
     cover_box(ui, frame, cover, px2(ui, COVER));
+    let cover_hovered = ui.is_mouse_hovering_rect(ui.item_rect_min(), ui.item_rect_max());
     let cover_bottom = ui.item_rect_max()[1];
     ui.same_line();
     ui.group(|| {
@@ -276,7 +322,10 @@ fn card(
         }
         below();
     });
-    cover_bottom.max(ui.item_rect_max()[1]) - top
+    Card {
+        height: cover_bottom.max(ui.item_rect_max()[1]) - top,
+        cover_hovered,
+    }
 }
 
 /// A card's text, each line with whether it is dimmed.

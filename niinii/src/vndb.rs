@@ -51,13 +51,18 @@ pub struct VndbState {
     pub loading_active: bool,
     pub active: Option<ActiveVn>,
     pub last_error: Option<Arc<str>>,
-    /// Covers of the search results and the active VN, by thumbnail URL.
+    /// Covers of the search results and the active VN, by URL: thumbnails,
+    /// and full size once previewed.
     pub covers: HashMap<String, Cover>,
 }
 
 impl VndbState {
     pub fn cover(&self, vn: &VnSummary) -> Option<&Cover> {
         self.covers.get(&vn.image.as_ref()?.thumbnail)
+    }
+
+    pub fn full_cover(&self, vn: &VnSummary) -> Option<&Cover> {
+        self.covers.get(&vn.image.as_ref()?.url)
     }
 }
 
@@ -119,25 +124,24 @@ impl Inner {
         }
     }
 
-    /// Starts downloading the covers of `vns` not already held, and lets go
+    /// Starts downloading the covers at `urls` not already held, and lets go
     /// of those of VNs no longer shown.
-    fn fetch_covers(self: &Arc<Self>, vns: &[VnSummary]) {
+    fn fetch_covers(self: &Arc<Self>, urls: Vec<String>) {
         let wanted = self.update(|s| {
             let shown: Vec<&str> = s
                 .search_results
                 .iter()
                 .chain(s.active.as_ref().map(|a| &a.summary))
-                .chain(vns)
-                .filter_map(|vn| Some(vn.image.as_ref()?.thumbnail.as_str()))
+                .filter_map(|vn| vn.image.as_ref())
+                .flat_map(|image| [image.thumbnail.as_str(), image.url.as_str()])
+                .chain(urls.iter().map(String::as_str))
                 .collect();
             s.covers.retain(|url, _| shown.contains(&url.as_str()));
             let mut wanted = Vec::new();
-            for vn in vns {
-                if let Some(image) = &vn.image {
-                    if !s.covers.contains_key(&image.thumbnail) {
-                        s.covers.insert(image.thumbnail.clone(), Cover::Loading);
-                        wanted.push(image.thumbnail.clone());
-                    }
+            for url in &urls {
+                if !s.covers.contains_key(url) {
+                    s.covers.insert(url.clone(), Cover::Loading);
+                    wanted.push(url.clone());
                 }
             }
             wanted
@@ -241,7 +245,7 @@ impl VndbHandle {
                     }
                 });
                 if let Some(results) = landed {
-                    inner.fetch_covers(&results);
+                    inner.fetch_covers(thumbnails(&results));
                 }
             }
             .instrument(tracing::Span::current()),
@@ -249,7 +253,8 @@ impl VndbHandle {
     }
 
     pub fn set_active(&self, summary: VnSummary) {
-        self.inner.fetch_covers(std::slice::from_ref(&summary));
+        self.inner
+            .fetch_covers(thumbnails(std::slice::from_ref(&summary)));
         self.inner.update(|s| {
             s.loading_active = true;
             s.active = Some(ActiveVn {
@@ -307,11 +312,19 @@ impl VndbHandle {
                 if !active_id_is(&inner.state.load(), &id) {
                     return;
                 }
-                inner.fetch_covers(std::slice::from_ref(&summary));
+                inner.fetch_covers(thumbnails(std::slice::from_ref(&summary)));
                 load_characters(inner, summary).await;
             }
             .instrument(tracing::Span::current()),
         );
+    }
+
+    /// Starts downloading `vn`'s full-size cover, unless already held.
+    pub fn preview(&self, vn: &VnSummary) {
+        let Some(image) = &vn.image else { return };
+        if !self.inner.state.load().covers.contains_key(&image.url) {
+            self.inner.fetch_covers(vec![image.url.clone()]);
+        }
     }
 
     pub fn clear_active(&self) {
@@ -366,6 +379,12 @@ async fn load_characters(inner: Arc<Inner>, summary: VnSummary) {
             }
         }
     }
+}
+
+fn thumbnails(vns: &[VnSummary]) -> Vec<String> {
+    vns.iter()
+        .filter_map(|vn| Some(vn.image.as_ref()?.thumbnail.clone()))
+        .collect()
 }
 
 fn active_id_is(state: &VndbState, id: &str) -> bool {

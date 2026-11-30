@@ -11,7 +11,7 @@ use thiserror::Error;
 const DEFAULT_BASE: &str = "https://api.vndb.org/kana";
 
 /// The fields of `VnSummary`.
-const VN_FIELDS: &str = "title,alttitle,released,length,rating,votecount,description,developers.name,platforms,image.thumbnail";
+const VN_FIELDS: &str = "title,alttitle,released,length,rating,votecount,description,developers.name,platforms,image.url,image.thumbnail";
 
 #[derive(Error, Debug)]
 pub enum Error {
@@ -195,6 +195,7 @@ pub struct VnSummary {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Image {
+    pub url: String,
     pub thumbnail: String,
 }
 
