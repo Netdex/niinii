@@ -16,8 +16,9 @@ pub(super) struct ReturnFocus {
 
 impl ReturnFocus {
     /// Gives the focus back to that window if one of niinii's has it and
-    /// `wants_input` is false and niinii is kept `on_top`.
-    pub(super) fn update(&mut self, wants_input: bool, on_top: bool) {
+    /// `wants_input` is false and niinii is kept `on_top`. Returns whether the
+    /// focus was given back.
+    pub(super) fn update(&mut self, wants_input: bool, on_top: bool) -> bool {
         let (hwnd, ours) = foreground();
         if !ours {
             if !hwnd.is_null() {
@@ -25,8 +26,9 @@ impl ReturnFocus {
             }
         } else if let (Some(window), false, true) = (self.window, wants_input, on_top) {
             // SAFETY: a stale handle makes the call fail, nothing more.
-            unsafe { SetForegroundWindow(window as HWND) };
+            return unsafe { SetForegroundWindow(window as HWND) } != 0;
         }
+        false
     }
 }
 
