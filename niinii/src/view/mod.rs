@@ -2,6 +2,7 @@ pub mod gloss;
 pub mod help;
 pub mod index;
 pub mod kanji;
+pub mod log;
 pub mod mixins;
 pub mod panel;
 pub mod raw;

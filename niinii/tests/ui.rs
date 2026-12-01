@@ -17,6 +17,7 @@ use niinii::{
     settings::Settings,
     view::{
         help,
+        log::{self as log_view, LogView},
         panel::{Panel, Sizing, TextSize},
         settings as settings_view,
         shortcuts::Action,
@@ -45,6 +46,8 @@ struct Harness {
     sample: Sample,
     settings: Settings,
     settings_panel: Panel,
+    log_panel: Panel,
+    log_view: LogView,
     reflect: ReflectSession,
     field: String,
     pressed: Vec<Action>,
@@ -72,6 +75,8 @@ impl Harness {
             sample: Sample::default(),
             settings: Settings::default(),
             settings_panel: Panel::new("Settings", settings_view::SIZING),
+            log_panel: Panel::new("Log", log_view::SIZING),
+            log_view: LogView::new(),
             reflect: settings_view::reflect_session(),
             field: String::new(),
             pressed: Vec::new(),
@@ -95,6 +100,7 @@ impl Harness {
     fn ui(&mut self, ui: &Ui) {
         ui.window("Harness").build(|| {
             self.settings_panel.menu_item(ui);
+            self.log_panel.menu_item(ui);
             ui.input_text("Field", &mut self.field).build();
             self.pressed.extend(Action::pressed(ui));
         });
@@ -108,6 +114,7 @@ impl Harness {
             &self.reflect,
             &mut self.settings,
         );
+        self.log_view.show(&mut self.log_panel, ui);
         ui.window("Lines")
             .position([0.0, 0.0], Condition::Always)
             .size([400.0, 100.0], Condition::Always)
@@ -264,6 +271,23 @@ fn table_scroll(table: &str) -> f32 {
     }
 }
 
+/// Events for the log window: one multi-line, one in a span, one per level
+/// it can hide, and one from a target it does not capture at debug.
+fn log_events() {
+    use tracing_subscriber::prelude::*;
+    let subscriber = tracing_subscriber::registry().with(niinii::logging::layer());
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "niinii::test", "first
+second");
+        tracing::info_span!(target: "niinii::test", "outer").in_scope(|| {
+            tracing::info!(target: "niinii::test", "in span");
+        });
+        tracing::warn!(target: "niinii::test", "skip me");
+        tracing::debug!(target: "niinii::test", "hidden by level");
+        tracing::debug!(target: "other", "not captured");
+    });
+}
+
 fn key(key: Key) -> KeyChord {
     KeyChord::new(key)
 }
@@ -303,6 +327,13 @@ fn register(engine: &mut TestEngine) -> TestEngineResult<()> {
         t.item_set_checked("**/##Ratio##enabled", true)?;
         t.item_set_checked("**/##Flag", true)?;
         t.item_set_checked("**/##Gated", true)
+    })?;
+    engine.add_script_test("log", "log window filters events", |t| {
+        t.set_ref("Harness")?;
+        t.item_click("Log")?;
+        t.set_ref("Log")?;
+        t.item_set_checked("Debug", false)?;
+        t.item_input_str("##filter", "-skip")
     })?;
     engine.add_script_test("transcript", "line list scrolls and picks", |t| {
         t.set_ref("Lines")?;
@@ -369,6 +400,7 @@ fn ui() {
     register(&mut engine).expect("register tests");
     context.prepare_frame(FramePrepareOptions::new([1280.0, 720.0], 1.0 / 60.0));
 
+    log_events();
     let mut harness = Harness::new();
     let report = TestRunner::new(&mut engine)
         .frame_budget(NonZeroU64::new(2000).unwrap())
@@ -393,6 +425,19 @@ fn ui() {
     assert_eq!(harness.sample.ratio, Some(0.5));
     assert!(harness.sample.flag);
     assert!(harness.sample.gated);
+    let targets: Vec<_> = niinii::logging::records()
+        .since(0)
+        .map(|r| r.target)
+        .collect();
+    assert_eq!(targets, ["niinii::test"; 4]);
+    let rows: Vec<String> = harness.log_view.rows().collect();
+    assert!(
+        rows.len() == 3
+            && rows[0].ends_with("INFO  niinii::test: first")
+            && rows[1] == format!("{:16}second", "")
+            && rows[2].ends_with("INFO  niinii::test: outer: in span"),
+        "{rows:#?}"
+    );
     assert!(harness.lines_scroll > 0.0, "line list did not scroll");
     // A line picked past the first screenful, then one back and one forward.
     let picked = harness.shown.first().copied();

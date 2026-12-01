@@ -4,6 +4,7 @@
 pub mod app;
 pub mod gui;
 pub mod history;
+pub mod logging;
 pub mod parser;
 pub mod settings;
 pub mod support;

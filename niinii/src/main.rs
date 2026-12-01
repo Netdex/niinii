@@ -3,7 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use niinii::{app::App, gui, settings::Settings};
-use tracing_subscriber::fmt::format::FmtSpan;
+use tracing_subscriber::{fmt::format::FmtSpan, prelude::*};
 
 #[cfg(windows)]
 fn enable_ansi_support() {
@@ -19,22 +19,28 @@ fn main() -> Result<(), gui::Error> {
     let with_ansi = std::env::var("RUST_LOG_STYLE")
         .map(|val| val != "never")
         .unwrap_or_else(|_| std::io::IsTerminal::is_terminal(&std::io::stdout()));
-    let subscriber = tracing_subscriber::fmt::fmt()
-        .with_ansi(with_ansi)
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_span_events(FmtSpan::CLOSE)
-        .finish();
+    // Filtered per layer, so the log window captures regardless of RUST_LOG.
+    let env_filter = tracing_subscriber::EnvFilter::from_default_env;
+    let subscriber = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(with_ansi)
+                .with_span_events(FmtSpan::CLOSE)
+                .with_filter(env_filter()),
+        )
+        .with(niinii::logging::layer());
     #[cfg(feature = "tracing-tracy")]
-    let subscriber = {
-        use tracing_subscriber::prelude::*;
-        let tracy_layer = tracing_tracy::TracyLayer::new(tracing_tracy::DefaultConfig::default());
-        subscriber.with(tracy_layer)
-    };
+    let subscriber = subscriber.with(
+        tracing_tracy::TracyLayer::new(tracing_tracy::DefaultConfig::default())
+            .with_filter(env_filter()),
+    );
     #[cfg(feature = "tracing-chrome")]
     let (subscriber, _guard) = {
-        use tracing_subscriber::prelude::*;
         let (chrome_layer, _guard) = tracing_chrome::ChromeLayerBuilder::new().build();
-        (subscriber.with(chrome_layer), _guard)
+        (
+            subscriber.with(chrome_layer.with_filter(env_filter())),
+            _guard,
+        )
     };
     tracing::subscriber::set_global_default(subscriber).unwrap();
 

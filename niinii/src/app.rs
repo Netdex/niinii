@@ -10,6 +10,7 @@ use crate::{
     view::{
         gloss::{GlossInputAction, GlossView},
         help,
+        log::{self as log_view, LogView},
         mixins::{error_note, stroke_text_with_highlight},
         panel::{Panel, TextSize},
         settings as settings_view,
@@ -35,6 +36,7 @@ struct Panels {
     translator: Panel,
     vndb: Panel,
     help: Panel,
+    log: Panel,
 }
 
 impl Panels {
@@ -45,6 +47,7 @@ impl Panels {
             translator: Panel::new("Translator", translator_view::SIZING),
             vndb: Panel::new("VNDB", vndb_view::SIZING),
             help: Panel::new("About niinii", help::SIZING),
+            log: Panel::new("Log", log_view::SIZING),
         }
     }
 }
@@ -90,6 +93,7 @@ pub struct App {
     gloss: GlossView,
     translator_window: TranslatorWindow,
     vndb_view: VndbView,
+    log_view: LogView,
     panels: Panels,
     /// Editor state for the reflected settings views.
     reflect: ReflectSession,
@@ -119,6 +123,7 @@ impl App {
             gloss: GlossView::new(),
             translator_window,
             vndb_view,
+            log_view: LogView::new(),
             panels: Panels::new(),
             reflect: settings_view::reflect_session(),
             auto_tts_regex: CachedRegex::default(),
@@ -281,9 +286,16 @@ impl App {
                 self.panels.help.menu_item(ui);
             }
             if let Some(_menu) = ui.begin_menu("Debug") {
-                ui.menu_item_toggle_no_shortcut("Metrics", &mut self.debug.metrics, true);
-                ui.menu_item_toggle_no_shortcut("Debug log", &mut self.debug.log, true);
-                ui.menu_item_toggle_no_shortcut("ID stack tool", &mut self.debug.id_stack, true);
+                self.panels.log.menu_item(ui);
+                if let Some(_menu) = ui.begin_menu("Dear ImGui") {
+                    ui.menu_item_toggle_no_shortcut("Metrics", &mut self.debug.metrics, true);
+                    ui.menu_item_toggle_no_shortcut("Debug log", &mut self.debug.log, true);
+                    ui.menu_item_toggle_no_shortcut(
+                        "ID stack tool",
+                        &mut self.debug.id_stack,
+                        true,
+                    );
+                }
             }
             ui.separator();
             let disable_state = ui.begin_disabled_with_cond(self.history.is_processing());
@@ -468,6 +480,7 @@ impl App {
         self.vndb_view
             .show(&mut panels.vndb, ui, frame, &mut self.settings);
         help::show(&mut panels.help, ui, frame.adapter());
+        self.log_view.show(&mut panels.log, ui);
         self.debug.show(ui);
 
         if !open || exit {
